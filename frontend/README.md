@@ -86,9 +86,10 @@ Checks have limits: `build` runs Vite without a TypeScript type-checking step,
 and ESLint currently targets only `.js`/`.jsx`, not `.ts`/`.tsx`. Run
 `npx tsc --noEmit -p tsconfig.json` by hand: it reports errors in Storybook
 stories and the line chart's colour prop that predate the Go migration, so
-check that no new ones appear. The unit suite covers collection URL parsers and the
-Go contract helpers (date windows, dataset query strings, dashboard cards and
-series); it does not test rendered pages or end-to-end flows. See the architecture document's
+check that no new ones appear. The unit suite covers collection URL parsers, the GitHub
+and Jira collection-parameter builders, the Go contract helpers (date windows,
+dataset query strings, dashboard cards and series) and the export and delete
+guards; it does not test rendered pages or end-to-end flows. See the architecture document's
 [known gaps](ARCHITECTURE.md#8-known-gaps-and-validation-limits).
 
 ## Using the application

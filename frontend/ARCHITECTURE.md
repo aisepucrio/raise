@@ -476,9 +476,12 @@ When adding a source or section within this structure:
   the line chart's colour prop that predate the migration.
 - ESLint's configured file pattern covers JS/JSX only. It does not lint most
   application code in TS/TSX.
-- Vitest uses a Node environment. It covers the collection URL parsers and the
-  Go contract helpers (`shared.test.ts`, `OverviewShared.test.ts`); there are
-  no rendered-page or browser end-to-end tests. Storybook stories are
+- Vitest uses a Node environment. It covers the collection URL parsers, the
+  GitHub and Jira collection-parameter builders, the Go contract helpers
+  (`shared.test.ts`, `OverviewShared.test.ts`) and the preview-export and
+  destructive-action guards (`PreviewShared.test.ts`,
+  `DataManagement.test.ts`); there are no rendered-page or browser end-to-end
+  tests. Storybook stories are
   examples, not automated tests.
 - Several form fields render their label without an accessible association,
   so screen readers and accessibility-tree tools see unnamed text boxes.
@@ -495,7 +498,7 @@ Still to do:
 
 | Area | Notes |
 |---|---|
-| Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Jira and Stack Overflow), drive them from `GET /api/platforms`. |
+| Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Stack Overflow is left), drive them from `GET /api/platforms`. |
 | Stack Overflow | Its Go collection jobs are TODO (backend-go architecture.md §12). Its frontend module (built for the Django API) was removed; once the backend has it, add its modules to `registry.ts` on the generic dashboard, dataset and collection modules (as Jira's are), remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. |
 
 Not planned:

@@ -1005,6 +1005,10 @@ collection and one 1,118-commit spf13/cobra collection):
   unshared sprint; removing issues removed every part; deleting the site
   cascaded to its users and sprints. A queued job of the site produced a
   409, an unknown part a 404.
+- Frontend (frontend/ARCHITECTURE.md §9): the GitHub and Jira screens,
+  login, user management, credential management, password change and the
+  collections (Jobs) screen use this API, served from one origin (Vite's dev
+  proxy, or nginx).
 
 TODO, in rough priority order:
 
@@ -1015,11 +1019,9 @@ TODO, in rough priority order:
   Python miner using the plan → page pattern.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Frontend: the GitHub and Jira screens, login, user management, credential
-  management, password change and the collections (Jobs) screen use this API,
-  served from one origin (Vite's dev proxy, or nginx). Still to do there:
-  Stack Overflow's screens once its jobs exist (frontend/ARCHITECTURE.md §9).
-  An API-key screen and detail views are not planned.
+- Frontend: Stack Overflow's screens once its jobs exist
+  (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are not
+  planned.
 
 ---
 
