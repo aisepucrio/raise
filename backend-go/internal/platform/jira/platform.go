@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
@@ -69,10 +68,6 @@ func (p *Platform) RegisterWorkers(w *river.Workers) {
 	river.AddWorker(w, &fetchIssueCommitsWorker{p: p})
 }
 
-// RegisterRoutes adds nothing: Jira's data is read through the dashboard and
-// the datasets, which app registers.
-func (p *Platform) RegisterRoutes(huma.API) {}
-
 // CollectParams are the params of a Jira collection: issues of one or more
 // projects of one site.
 type CollectParams struct {
@@ -101,6 +96,11 @@ func (p *Platform) StartCollection(ctx context.Context, tx pgx.Tx, enq jobkit.En
 	params, err := parseParams(raw, p.cfg.Hosts)
 	if err != nil {
 		return fmt.Errorf("%w: %v", apperr.ErrInvalid, err)
+	}
+	// Shared: a deletion on the site waits for this collection to commit,
+	// then sees its jobs (handlers.go).
+	if err := jobkit.LockScope(ctx, tx, siteLockScope, params.Site, false); err != nil {
+		return err
 	}
 	siteID, err := p.q.WithTx(tx).UpsertSite(ctx, params.Site)
 	if err != nil {

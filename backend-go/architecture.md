@@ -185,7 +185,7 @@ type Enricher interface {                // forges
     CloneAuth(ctx, RepoRef) (*CloneAuth, error)
     StartEnrichment(ctx, pgx.Tx, jobkit.Enqueuer, Repository, RepoRef, EnrichRequest) error
     OnCommitsMined(Repository, RepoRef, EnrichRequest, shas []string) []river.InsertManyParams
-    RepositoryData(ctx, repoID) ([]DataPart, error)              // what it mined, part by part
+    RepositoryData(ctx, repoID) ([]DataPart, error)              // what it mined, part by part (platform.DataPart)
     DeleteRepositoryData(ctx, pgx.Tx, repoID, key string) error  // remove one part
 }
 ```
@@ -302,8 +302,24 @@ POST /api/collections {platform:"jira", parameters:{site, projects, issue_types?
   credential exhausted there until `Retry-After` and its jobs snooze. A
   pinned credential that becomes invalid cancels the rest of the project's
   jobs (`partial`); re-running the collection pins another.
-- **Reads** go through the dashboard (§9.1) and the datasets (§9.2); there are
-  no Jira-specific endpoints.
+- **Reads** go through the dashboard (§9.1) and the datasets (§9.2); the
+  only Jira-specific endpoints remove data.
+- **Removing data**, as §5.4 does for repositories (`handlers.go`): admins
+  delete a site (every Jira table cascades from it), a project, or one part
+  of a project (`GET /api/jira/sites/{site_id}/projects/{jira_id}/data`
+  lists them as `platform.DataPart`s). Rows nested in issues find their
+  project through their issue, so removing `issues` removes every other
+  part first. Links and sprints can span projects: a removal keeps those
+  an issue of another project also has (`shared_count`), and deletes only
+  sprints no issue is in any more. Users belong to the site and stay until
+  it is deleted. Jobs below `plan_project` name issues, not their project,
+  so all three refuse with 409 while any job whose args contain the site's
+  `site_id` is unfinished. That check and the deletion run in one
+  transaction holding the site's advisory lock exclusively
+  (`jobkit.LockScope`), which `StartCollection` takes shared before it
+  upserts the site, so a collection can't enqueue jobs between the check and
+  the deletion. The lock is keyed by the site's URL, which a collection
+  knows before it has the site's ID, so both sides lock in the same order.
 
 ---
 
@@ -518,6 +534,8 @@ with what is nested in it. Everything runs in one transaction.
   both endpoints answer 409 while any job whose args contain the
   repository's `repository_id` is queued or running
   (`jobkit.UnfinishedJobs`, a JSON containment query on `river_job`).
+- **Jira** removes sites, projects and project parts the same way, with the
+  same `platform.DataPart` shape (§4.4).
 
 ---
 
@@ -727,6 +745,7 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | git | `POST /api/repositories`, `GET/DELETE /api/repositories/{id}`, `GET /api/repositories/{id}/commits/{sha}`, `GET /api/repositories/{id}/data`, `DELETE /api/repositories/{id}/data/{platform}/{key}` (§5.4) |
 | dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira` |
 | preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira` |
+| jira | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}/data/{key}`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}`, `DELETE /api/jira/sites/{site_id}` (§4.4) |
 | github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}` |
 | health | `GET /healthz` |
 
@@ -973,6 +992,14 @@ collection and one 1,118-commit spf13/cobra collection):
   restore them; an `issueErrors` issue made the collection `partial`; a
   site outside `JIRA_HOSTS` was rejected without a request. **Not yet run
   against a live Jira Cloud site.**
+- Removing Jira data (§4.4): a delete sent while a simulated collection
+  held the site's lock waited for it to commit, then refused with 409. Also verified against Postgres with two seeded
+  projects of one site sharing a link and a sprint. Each part removed only
+  its own rows; removing links and sprints, and deleting the project, kept
+  the shared link and sprint for the other project and deleted the
+  unshared sprint; removing issues removed every part; deleting the site
+  cascaded to its users and sprints. A queued job of the site produced a
+  409, an unknown part a 404.
 
 TODO, in rough priority order:
 
@@ -983,13 +1010,16 @@ TODO, in rough priority order:
   Python miner using the plan → page pattern.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Removing Jira data (a project or a site), like §5.4 does for repositories.
-- Frontend: the GitHub screens, login, user management, credential
+- Close the race in removing repository data (§5.4): a collection can
+  enqueue jobs between the idle check and the deletion. Jira serialises the
+  two with `jobkit.LockScope`; git needs a lock order that fits
+  `UpsertRepository`, which locks the repository row before the collection
+  knows its ID.
+- Frontend: the GitHub and Jira screens, login, user management, credential
   management, password change and the collections (Jobs) screen use this API,
-  served from one origin (Vite's dev proxy, or nginx). Still to do there: the
-  Jira screens on the generic modules, then Stack Overflow's once its jobs
-  exist (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are
-  not planned.
+  served from one origin (Vite's dev proxy, or nginx). Still to do there:
+  Stack Overflow's screens once its jobs exist (frontend/ARCHITECTURE.md §9).
+  An API-key screen and detail views are not planned.
 
 ---
 

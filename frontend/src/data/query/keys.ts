@@ -42,6 +42,15 @@ export const queryKeys = {
     all: ["repositories"] as const,
     data: (id: number) => ["repositories", "data", id] as const,
   },
+  // Jira sites and projects, and what was mined for each project.
+  jira: {
+    all: ["jira"] as const,
+    sites: () => ["jira", "sites"] as const,
+    projects: () => ["jira", "projects"] as const,
+    siteUsers: (siteId: number) => ["jira", "site-users", siteId] as const,
+    projectData: (siteId: number, jiraId: string) =>
+      ["jira", "project-data", siteId, jiraId] as const,
+  },
   platforms: {
     all: ["platforms"] as const,
   },

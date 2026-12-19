@@ -273,3 +273,124 @@ WHERE (sqlc.narg(site_id)::bigint IS NULL
        OR (i.site_id = sqlc.narg(site_id) AND i.project_jira_id = sqlc.narg(project_jira_id)::text))
   AND (sqlc.narg(until)::timestamptz IS NULL OR c.jira_created_at < sqlc.narg(until))
 GROUP BY 2;
+
+-- name: GetProject :one
+SELECT p.site_id, s.base_url, p.jira_id, p.key, p.name, p.first_mined_at, p.last_mined_at
+FROM jira_projects p JOIN jira_sites s ON s.id = p.site_id
+WHERE p.site_id = sqlc.arg(site_id) AND p.jira_id = sqlc.arg(jira_id);
+
+-- name: GetSiteURL :one
+SELECT base_url FROM jira_sites WHERE id = $1;
+
+-- name: ProjectDataCounts :one
+-- What was mined for a project, part by part. Rows nested in issues belong
+-- to the project of their issue. A link or sprint is shared when an issue of
+-- another project also has it.
+WITH issues AS (
+    SELECT jira_id, last_mined_at FROM jira_issues
+    WHERE site_id = sqlc.arg(site_id) AND project_jira_id = sqlc.arg(project_jira_id)::text
+), links AS (
+    SELECT l.jira_id, l.last_mined_at,
+           EXISTS (SELECT 1 FROM jira_issues o
+                   WHERE o.site_id = l.site_id AND o.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                     AND o.project_jira_id <> sqlc.arg(project_jira_id)::text) AS shared
+    FROM jira_issue_links l
+    WHERE l.site_id = sqlc.arg(site_id)
+      AND (l.outward_issue_jira_id IN (SELECT jira_id FROM issues) OR l.inward_issue_jira_id IN (SELECT jira_id FROM issues))
+), sprints AS (
+    SELECT s.sprint_jira_id, max(s.first_mined_at) AS last_mined_at,
+           EXISTS (SELECT 1 FROM jira_issue_sprints o
+                   JOIN jira_issues oi ON oi.site_id = o.site_id AND oi.jira_id = o.issue_jira_id
+                   WHERE o.site_id = sqlc.arg(site_id) AND o.sprint_jira_id = s.sprint_jira_id
+                     AND oi.project_jira_id <> sqlc.arg(project_jira_id)::text) AS shared
+    FROM jira_issue_sprints s
+    WHERE s.site_id = sqlc.arg(site_id) AND s.issue_jira_id IN (SELECT jira_id FROM issues)
+    GROUP BY s.sprint_jira_id
+)
+SELECT
+    (SELECT count(*) FROM issues) AS issue_count,
+    (SELECT max(last_mined_at) FROM issues) AS issue_last_mined_at,
+    (SELECT count(*) FROM jira_issue_comments c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS comment_count,
+    (SELECT max(c.last_mined_at) FROM jira_issue_comments c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS comment_last_mined_at,
+    (SELECT count(*) FROM jira_issue_changes c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS change_count,
+    (SELECT max(c.first_mined_at) FROM jira_issue_changes c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS change_last_mined_at,
+    (SELECT count(*) FROM jira_worklogs w
+     WHERE w.site_id = sqlc.arg(site_id) AND w.issue_jira_id IN (SELECT jira_id FROM issues)) AS worklog_count,
+    (SELECT max(w.last_mined_at) FROM jira_worklogs w
+     WHERE w.site_id = sqlc.arg(site_id) AND w.issue_jira_id IN (SELECT jira_id FROM issues)) AS worklog_last_mined_at,
+    (SELECT count(*) FROM links) AS link_count,
+    (SELECT count(*) FROM links WHERE shared) AS link_shared_count,
+    (SELECT max(last_mined_at) FROM links) AS link_last_mined_at,
+    (SELECT count(*) FROM sprints) AS sprint_count,
+    (SELECT count(*) FROM sprints WHERE shared) AS sprint_shared_count,
+    (SELECT max(last_mined_at) FROM sprints) AS sprint_last_mined_at,
+    (SELECT count(*) FROM jira_issue_commits c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS commit_count,
+    (SELECT max(c.first_mined_at) FROM jira_issue_commits c
+     WHERE c.site_id = sqlc.arg(site_id) AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS commit_last_mined_at;
+
+-- name: DeleteProjectComments :exec
+DELETE FROM jira_issue_comments c USING jira_issues i
+WHERE c.site_id = sqlc.arg(site_id) AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProjectChangeItems :exec
+DELETE FROM jira_issue_change_items ci USING jira_issue_changes c, jira_issues i
+WHERE ci.site_id = sqlc.arg(site_id) AND c.site_id = ci.site_id AND c.jira_id = ci.change_jira_id
+  AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id AND i.project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProjectChanges :exec
+DELETE FROM jira_issue_changes c USING jira_issues i
+WHERE c.site_id = sqlc.arg(site_id) AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProjectWorklogs :exec
+DELETE FROM jira_worklogs w USING jira_issues i
+WHERE w.site_id = sqlc.arg(site_id) AND i.site_id = w.site_id AND i.jira_id = w.issue_jira_id
+  AND i.project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProjectLinks :exec
+-- Links of the project's issues, except those an issue of another project
+-- also has, which are kept for it.
+DELETE FROM jira_issue_links l
+WHERE l.site_id = sqlc.arg(site_id)
+  AND EXISTS (SELECT 1 FROM jira_issues i
+              WHERE i.site_id = l.site_id AND i.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                AND i.project_jira_id = sqlc.arg(project_jira_id)::text)
+  AND NOT EXISTS (SELECT 1 FROM jira_issues o
+                  WHERE o.site_id = l.site_id AND o.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                    AND o.project_jira_id <> sqlc.arg(project_jira_id)::text);
+
+-- name: DeleteProjectIssueSprints :many
+-- The project's issues' sprint memberships; returns the sprints they were
+-- in, for DeleteUnusedSprints.
+DELETE FROM jira_issue_sprints s USING jira_issues i
+WHERE s.site_id = sqlc.arg(site_id) AND i.site_id = s.site_id AND i.jira_id = s.issue_jira_id
+  AND i.project_jira_id = sqlc.arg(project_jira_id)::text
+RETURNING s.sprint_jira_id;
+
+-- name: DeleteUnusedSprints :exec
+-- Of the given sprints, those no issue is in any more. Run as a separate
+-- statement after DeleteProjectIssueSprints, so it sees that deletion.
+DELETE FROM jira_sprints sp
+WHERE sp.site_id = sqlc.arg(site_id) AND sp.jira_id = ANY (sqlc.arg(sprint_jira_ids)::text[])
+  AND NOT EXISTS (SELECT 1 FROM jira_issue_sprints o WHERE o.site_id = sp.site_id AND o.sprint_jira_id = sp.jira_id);
+
+-- name: DeleteProjectCommits :exec
+DELETE FROM jira_issue_commits c USING jira_issues i
+WHERE c.site_id = sqlc.arg(site_id) AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProjectIssues :exec
+DELETE FROM jira_issues WHERE site_id = sqlc.arg(site_id) AND project_jira_id = sqlc.arg(project_jira_id)::text;
+
+-- name: DeleteProject :exec
+DELETE FROM jira_projects WHERE site_id = sqlc.arg(site_id) AND jira_id = sqlc.arg(jira_id);
+
+-- name: DeleteSite :exec
+-- Every Jira table cascades from its site.
+DELETE FROM jira_sites WHERE id = $1;

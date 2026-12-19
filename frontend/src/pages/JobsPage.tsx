@@ -38,11 +38,20 @@ import {
 } from "@/data";
 import CollectionLogModal from "./CollectionLogModal";
 
-// Repositories a collection covers, by name where the ID is known.
-function describeCollectionRepositories(
+// What a collection covers: its repositories, by name where the ID is
+// known, or a Jira site and its project keys.
+function describeCollectionTargets(
   collection: Collection,
   repositoriesById: Map<number, Repository>,
 ) {
+  if (collection.platform === "jira") {
+    const { site, projects } = collection.parameters as {
+      site?: string;
+      projects?: string[];
+    };
+    const host = (site ?? "").replace(/^https?:\/\//, "");
+    return `${host}: ${(projects ?? []).join(", ")}`;
+  }
   const { url, urls, repository_id, repository_ids } =
     collection.parameters as {
       url?: string;
@@ -62,17 +71,39 @@ function describeCollectionRepositories(
   return [...names].join(", ");
 }
 
-// What a collection mines, e.g. "commits, github: metadata, issues".
+// Day of an RFC 3339 timestamp, for scope descriptions.
+const day = (value: string) => value.slice(0, 10);
+
+// What a collection mines, e.g. "commits, github: metadata, issues", or for
+// Jira "issues (Bug) created from 2024-01-01, with linked commits".
 function describeCollectionScope(collection: Collection) {
-  const { commits, diffs, enrich } = collection.parameters as {
-    commits?: boolean;
-    diffs?: boolean;
-    enrich?: Record<string, { resources?: string[] }>;
-  };
   const parts: string[] = [];
-  if (commits) parts.push(diffs ? "commits with diffs" : "commits");
-  for (const [platform, request] of Object.entries(enrich ?? {})) {
-    parts.push(`${platform}: ${(request.resources ?? []).join(", ")}`);
+  if (collection.platform === "jira") {
+    const { issue_types, created_since, created_until, since, commits } =
+      collection.parameters as {
+        issue_types?: string[];
+        created_since?: string;
+        created_until?: string;
+        since?: string;
+        commits?: boolean;
+      };
+    let issues = issue_types?.length ? `issues (${issue_types.join(", ")})` : "issues";
+    if (created_since) issues += ` created from ${day(created_since)}`;
+    // created_until is exclusive.
+    if (created_until) issues += ` created before ${day(created_until)}`;
+    if (since) issues += ` updated since ${day(since)}`;
+    parts.push(issues);
+    if (commits) parts.push("linked commits");
+  } else {
+    const { commits, diffs, enrich } = collection.parameters as {
+      commits?: boolean;
+      diffs?: boolean;
+      enrich?: Record<string, { resources?: string[] }>;
+    };
+    if (commits) parts.push(diffs ? "commits with diffs" : "commits");
+    for (const [platform, request] of Object.entries(enrich ?? {})) {
+      parts.push(`${platform}: ${(request.resources ?? []).join(", ")}`);
+    }
   }
   return `#${collection.id} ${collection.platform} · ${parts.join("; ") || "no data selected"}`;
 }
@@ -310,7 +341,7 @@ export default function JobsPage() {
                     <TableRow key={job.id}>
                       {/* Project */}
                       <TableCell className="max-w-80 whitespace-normal wrap-break-word font-medium">
-                        {describeCollectionRepositories(job, repositoriesById)}
+                        {describeCollectionTargets(job, repositoriesById)}
                       </TableCell>
                       {/* Description (wraps line when too long). */}
                       <TableCell className="max-w-160 whitespace-normal wrap-break-word">

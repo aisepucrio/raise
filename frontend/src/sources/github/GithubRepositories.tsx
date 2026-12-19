@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ExternalLink, Trash2 } from "lucide-react";
 
@@ -6,7 +6,6 @@ import { Button } from "@/components/button";
 import { FormatDateItem } from "@/components/format-date-item";
 import { FormInput } from "@/components/form";
 import { Loader } from "@/components/loader";
-import { ModalShell } from "@/components/modal-shell";
 import {
   Table,
   TableBody,
@@ -16,25 +15,23 @@ import {
   TableRow,
 } from "@/components/table";
 import { toast } from "@/components/toast";
-import { WarningBox } from "@/components/warning-box";
 import {
   getQueryErrorMessage,
   useDeleteRepositoryMutation,
   useRemoveRepositoryDataMutation,
   useRepositoriesQuery,
   useRepositoryDataQuery,
+  type DataPart,
   type Repository,
   type RepositoryData,
-  type RepositoryDataPart,
 } from "@/data";
-
-const PLATFORM_LABELS: Record<string, string> = {
-  git: "Git",
-  github: "GitHub",
-  gitlab: "GitLab",
-};
-
-const formatCount = new Intl.NumberFormat("en-US").format;
+import {
+  DataPartsTable,
+  TypedDeleteModal,
+  confirmRemovePart,
+  formatCount,
+  platformLabel,
+} from "@/sources/shared/DataManagement";
 
 // The GitHub source's entities page (/entities?source=github): registered
 // repositories and what was mined for each (backend-go README,
@@ -221,16 +218,8 @@ function RepositoryDetail({
 
   const { repository, parts } = dataQuery.data;
 
-  async function handleRemove(part: RepositoryDataPart) {
-    const kept =
-      part.shared_count > 0
-        ? ` ${formatCount(part.shared_count)} that other repositories also contain will be kept for them.`
-        : "";
-    const confirmed = window.confirm(
-      `Remove ${PLATFORM_LABELS[part.platform] ?? part.platform} "${part.label}" (${formatCount(part.item_count)}) ` +
-        `from ${repository.path}?${kept} This can't be undone; collect again to restore it.`,
-    );
-    if (!confirmed) return;
+  async function handleRemove(part: DataPart) {
+    if (!confirmRemovePart(part, repository.path, "other repositories")) return;
     try {
       await removeMutation.mutateAsync({
         id,
@@ -273,7 +262,7 @@ function RepositoryDetail({
             #{repository.id} · hosted on{" "}
             {repository.remotes.length > 0
               ? repository.remotes
-                  .map((r) => PLATFORM_LABELS[r.platform] ?? r.platform)
+                  .map((r) => platformLabel(r.platform))
                   .join(", ")
               : "no known forge"}
           </p>
@@ -287,62 +276,14 @@ function RepositoryDetail({
         />
       </div>
 
-      <div className="overflow-auto rounded-xl border-2 border-(--color-secondary-soft) p-2">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Data</TableHead>
-              <TableHead className="text-right">Items</TableHead>
-              <TableHead>Last collected</TableHead>
-              <TableHead className="text-right">Remove</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {parts.map((part) => (
-              <TableRow key={`${part.platform}/${part.key}`}>
-                <TableCell className="max-w-96 whitespace-normal">
-                  <span className="font-semibold">{part.label}</span>{" "}
-                  <span className="text-xs text-(--color-secondary-muted)">
-                    {PLATFORM_LABELS[part.platform] ?? part.platform}
-                  </span>
-                  <span className="block text-xs text-(--color-secondary-muted)">
-                    {part.description}
-                  </span>
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  {formatCount(part.item_count)}
-                  {part.shared_count > 0 ? (
-                    <span
-                      className="block text-xs text-(--color-secondary-muted)"
-                      title="Also contained by other repositories (forks); removing keeps them for those"
-                    >
-                      {formatCount(part.shared_count)} shared
-                    </span>
-                  ) : null}
-                </TableCell>
-                <TableCell>
-                  {part.last_mined_at ? (
-                    <FormatDateItem value={part.last_mined_at} />
-                  ) : (
-                    "-"
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    fullWidth={false}
-                    className="w-9 min-h-8.5 px-0 py-0"
-                    icon={<Trash2 />}
-                    aria-label={`Remove ${part.label} from ${repository.path}`}
-                    title={part.item_count > 0 ? "Remove" : "Nothing collected"}
-                    disabled={part.item_count === 0 || removeMutation.isPending}
-                    onClick={() => void handleRemove(part)}
-                  />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <DataPartsTable
+        parts={parts}
+        entityName={repository.path}
+        sharedTitle="Also contained by other repositories (forks); removing keeps them for those"
+        showPlatform
+        isRemovePending={removeMutation.isPending}
+        onRemove={(part) => void handleRemove(part)}
+      />
       <p className="text-xs text-(--color-secondary-muted)">
         GitHub user profiles aren't tied to one repository, so they aren't
         listed here. Data can't be removed while a collection of the repository
@@ -373,83 +314,51 @@ function DeleteRepositoryModal({
   onDeleted: () => void;
 }) {
   const deleteMutation = useDeleteRepositoryMutation();
-  const [typed, setTyped] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const { repository, parts } = data;
   const collected = parts.filter((p) => p.item_count > 0);
 
   function close() {
-    setTyped("");
     deleteMutation.reset();
     onClose();
   }
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (typed !== repository.path) return;
-    try {
-      await deleteMutation.mutateAsync(repository.id);
-      toast.success(undefined, {
-        description: `Deleted ${repository.path} and its data.`,
-      });
-      close();
-      onDeleted();
-    } catch {
-      // Shown from the mutation state.
-    }
+  async function handleConfirm() {
+    await deleteMutation.mutateAsync(repository.id);
+    toast.success(undefined, {
+      description: `Deleted ${repository.path} and its data.`,
+    });
+    close();
+    onDeleted();
   }
 
   return (
-    <ModalShell
+    <TypedDeleteModal
       open={open}
-      onClose={close}
       title="Delete repository"
       subtitle={repository.url}
-      initialFocusRef={inputRef}
-    >
-      <form
-        className="space-y-4"
-        onSubmit={(event) => void handleSubmit(event)}
-      >
-        <WarningBox
-          variant="error"
-          text={
-            collected.length > 0
-              ? `This deletes the repository and everything collected for it: ${collected
-                  .map((p) => `${p.label} (${formatCount(p.item_count)})`)
-                  .join(
-                    ", ",
-                  )}. Commits that other repositories also contain are kept for them. It can't be undone.`
-              : "Nothing was collected for this repository yet. Deleting it removes its registration. It can't be undone."
-          }
-        />
-        <FormInput
-          ref={inputRef}
-          id="delete-repository-confirm"
-          label={`Type ${repository.path} to confirm`}
-          autoComplete="off"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-        />
-        {deleteMutation.isError ? (
-          <p role="alert" className="text-sm text-(--color-red)">
-            {getQueryErrorMessage(
+      warning={
+        collected.length > 0
+          ? `This deletes the repository and everything collected for it: ${collected
+              .map((p) => `${p.label} (${formatCount(p.item_count)})`)
+              .join(
+                ", ",
+              )}. Commits that other repositories also contain are kept for them. It can't be undone.`
+          : "Nothing was collected for this repository yet. Deleting it removes its registration. It can't be undone."
+      }
+      confirmValue={repository.path}
+      inputId="delete-repository-confirm"
+      submitText="Delete repository"
+      isPending={deleteMutation.isPending}
+      error={
+        deleteMutation.isError
+          ? getQueryErrorMessage(
               deleteMutation.error,
               "Couldn't delete the repository.",
-            )}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <Button fullWidth={false} text="Cancel" onClick={close} />
-          <Button
-            type="submit"
-            fullWidth={false}
-            text={deleteMutation.isPending ? "Deleting…" : "Delete repository"}
-            icon={<Trash2 />}
-            disabled={typed !== repository.path || deleteMutation.isPending}
-          />
-        </div>
-      </form>
-    </ModalShell>
+            )
+          : null
+      }
+      onConfirm={handleConfirm}
+      onClose={close}
+    />
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseGithubUrl } from "./parseCollectUrl";
+import { parseGithubUrl, parseJiraUrl } from "./parseCollectUrl";
 
 // ── parseGithubUrl ────────────────────────────────────────────────────────────
 
@@ -63,5 +63,40 @@ describe("parseGithubUrl", () => {
     expect(parseGithubUrl("  https://github.com/owner/repo  ")).toBe(
       "owner/repo",
     );
+  });
+});
+
+// ── parseJiraUrl ──────────────────────────────────────────────────────────────
+
+describe("parseJiraUrl", () => {
+  const site = "https://your-org.atlassian.net";
+  it("extracts site and key from a board URL", () => {
+    expect(
+      parseJiraUrl(
+        "https://your-org.atlassian.net/jira/software/c/projects/PROJ/boards/3?selectedIssue=PROJ-7",
+      ),
+    ).toEqual({ site, key: "PROJ" });
+  });
+  it("extracts site and key from a backlog URL", () => {
+    expect(
+      parseJiraUrl("https://your-org.atlassian.net/jira/software/projects/PROJ/backlogs"),
+    ).toEqual({ site, key: "PROJ" });
+  });
+  it("extracts site and key from an issue URL, upper-casing the key", () => {
+    expect(parseJiraUrl("https://Your-Org.atlassian.net/browse/proj-42")).toEqual({
+      site,
+      key: "PROJ",
+    });
+  });
+  it("extracts from a browse URL without an issue number", () => {
+    expect(parseJiraUrl("https://your-org.atlassian.net/browse/PROJ")).toEqual({
+      site,
+      key: "PROJ",
+    });
+  });
+  it("returns null without a protocol, a key, or any input", () => {
+    expect(parseJiraUrl("your-org.atlassian.net/browse/PROJ-1")).toBeNull();
+    expect(parseJiraUrl("https://your-org.atlassian.net/jira/dashboards")).toBeNull();
+    expect(parseJiraUrl("")).toBeNull();
   });
 });

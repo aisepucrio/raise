@@ -43,3 +43,22 @@ func UnfinishedJobs(ctx context.Context, db interface {
 		filter).Scan(&n)
 	return n, err
 }
+
+// LockScope takes a transaction-scoped advisory lock on one scope of data,
+// e.g. LockScope(ctx, tx, "jira_site", url, false). Work that enqueues jobs
+// for the scope takes it shared, so collections don't wait for each other;
+// deleting the scope's data takes it exclusive and then checks
+// UnfinishedJobs in the same transaction. A collection is then either
+// committed before that check (so the deletion sees its jobs and refuses) or
+// starts after the deletion commits. Take it before locking the scope's rows,
+// in the same order everywhere, so the two sides can't deadlock. The key is
+// a hash, so an unrelated scope may rarely share it; that only serialises
+// them.
+func LockScope(ctx context.Context, tx pgx.Tx, scope, key string, exclusive bool) error {
+	fn := "pg_advisory_xact_lock_shared"
+	if exclusive {
+		fn = "pg_advisory_xact_lock"
+	}
+	_, err := tx.Exec(ctx, `SELECT `+fn+`(hashtextextended($1, 0))`, scope+":"+key)
+	return err
+}

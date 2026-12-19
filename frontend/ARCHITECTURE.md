@@ -42,11 +42,12 @@ in Vite, TypeScript, and Vitest.
 | `src/sidebar/` | Navigation in two groups: **Platform** (the source selector and the screens it scopes: Overview, Collect, Preview and the entities page, named by the source: Repositories, Projects, Tags; each is a generic shell over the source's modules in `registry.ts`) and **System** (Jobs, Credentials, Users, which don't depend on the source). Also query-string normalisation, current user, password and logout. Preview lists a source's main sections and folds the rest (`foldedSectionPreviewIdsBySource`) under a "Show N more" toggle, which stays open while a folded section is the current page. On wide screens the navigation scrolls on its own and the account footer stays pinned; on narrow screens the whole sidebar scrolls within the top 45% of the viewport. |
 | `src/sources/index.ts` | Source IDs, labels, preview sections, defaults, unavailable sources, and related types/options. |
 | `src/sources/registry.ts` | Map source and preview-section IDs to React components. |
-| `src/sources/github/` | GitHub's overview, collect, preview and repositories UI. Jira and Stack Overflow have no modules yet and show a notice (section 9). |
-| `src/sources/shared/` | Shared screen helpers: selectors, Go dashboard adapters, collection feedback, GitHub URL parsing, table state. |
+| `src/sources/github/` | GitHub's overview, collect, preview and repositories UI. |
+| `src/sources/jira/` | Jira's overview, collect, preview and projects UI. Stack Overflow has no modules yet and shows a notice (section 9). |
+| `src/sources/shared/` | Shared screen helpers: selectors, Go dashboard adapters, collection feedback, GitHub and Jira URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
 | `src/data/api/` | Axios transport (`apiClient.ts`) and the central endpoint catalogue (`endpoints.ts`). |
 | `src/data/query/` | Query client, cache keys, invalidation, and error-message extraction. |
-| `src/data/modules/{auth,collections,credentials,dashboard,datasets}/` | Go API modules: types, services, and query/mutation hooks. They are keyed by Go platform (`git`, `github`), not frontend source. |
+| `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira}/` | Go API modules: types, services, and query/mutation hooks. They are keyed by Go platform (`git`, `github`, `jira`), not frontend source. `repositories` and `jira` hold the data-management endpoints. |
 | `src/data/modules/shared.ts` | Shared types (Go dashboards, huma errors) and date helpers. |
 | `src/data/index.ts` | Public data-layer entry point for UI imports (`@/data`). |
 | `src/components/` | Reusable primitives and composed overview/collect/preview components, usually with stories and barrel exports. |
@@ -82,7 +83,7 @@ fall back to `index.html` for client routes.
 | `/preview` | `PreviewPage` selects `sourceSectionPreviewUiModules[source][section]`. |
 | `/jobs` | `JobsPage`, independent of selected source. |
 | `/credentials` | `CredentialsPage` inside `RequireRole role="researcher"` (the API lists credentials to researchers); add, test and delete controls render for admins only. |
-| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub: `GithubRepositories`; the selected repository is in the URL, `?repository=<id>`). Sources without the module show `SourceUnavailable`. The sidebar lists it in the Platform group, to admins only. |
+| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub: `GithubRepositories`, the selected repository in the URL as `?repository=<id>`; Jira: `JiraProjects`, as `?project=<site_id>:<jira_id>`). Sources without the module show `SourceUnavailable`. The sidebar lists it in the Platform group, to admins only. |
 | `/users` | `UsersPage` inside `RequireRole role="admin"`; the sidebar shows it to admins only. The old `/register` path redirects here. |
 | `/password` | `ChangePasswordPage`, for every role; opened from the lock button beside **Log out**. |
 
@@ -94,7 +95,7 @@ lists no sections.
 | Source | Preview sections (default) |
 |---|---|
 | `github` | Git: `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs`; GitHub: `github-repositories`, `issues`, `issue-comments`, `issue-events`, `pull-requests`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `github-commits`, `releases`, `release-assets`, `users` (`issues`) |
-| `jira` | None yet: no modules. The backend serves `sites`, `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits` and `users` |
+| `jira` | Every Jira dataset: `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users`, `sites`; `issue-sprints`, `issue-commits` and `sites` are folded (`issues`) |
 | `stackoverflow` | `questions` (planned; no modules yet) |
 
 `sectionPreviewGroupsBySource` gives each section a group heading ("Git",
@@ -193,6 +194,8 @@ are the database column names (`github_created_at`, `first_mined_at`, ...).
 | Collection log | `GET /api/collections/{id}/errors?limit=1000` | Jobs (View log) |
 | Repositories | `GET /api/git/preview/repositories?limit=1000&cursor=` (every page) | Jobs (repository names), Collect (known repositories), Repositories |
 | Repository data | `GET /api/repositories/{id}/data`; `DELETE /api/repositories/{id}/data/{platform}/{key}` (admin; returns what remains) | Repositories |
+| Jira sites and projects | `GET /api/jira/preview/sites` and `…/projects` (every page); `GET /api/jira/preview/users?site_id=&limit=1` (`count`, for the site delete dialog) | Collect (known sites and projects), Projects |
+| Jira project data | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`; `DELETE …/data/{key}` (admin; returns what remains); `DELETE /api/jira/sites/{site_id}/projects/{jira_id}` and `DELETE /api/jira/sites/{site_id}` (admin; 204) | Projects |
 | Delete repository | `DELETE /api/repositories/{id}` (admin; 204) | Repositories |
 
 ### Overview
@@ -211,6 +214,12 @@ The date inputs are inclusive days; `toApiSince`/`toApiUntil` convert them to
 the API's window: `since` at midnight UTC of the first day, `until` at
 midnight UTC after the last (exclusive).
 
+The Jira overview is the `jira` dashboard alone, scoped to a project
+(`<site_id>:<jira_id>`, from its `entities`): its cards (projects when
+unscoped, issues, open and resolved issues, comments, reporters, time spent)
+and its `activity` graph. Its window applies to when issues and comments were
+created.
+
 ### Preview and export
 
 Each GitHub section is one dataset, defined in
@@ -219,19 +228,31 @@ section ID is the dataset's name, except `github-repositories` (`github`
 `repositories`) and `github-commits` (`github` `commits`), whose names git's
 datasets already use. Every other section under "Git" is a `git` dataset and
 every one under "GitHub" a `github` dataset. Issues exclude pull requests;
-pull requests include their conversation side. Each section is its own
-component, so switching sections starts with fresh filters and cursors.
+pull requests include their conversation side. Jira's sections
+([`JiraPreview.tsx`](src/sources/jira/JiraPreview.tsx)) are its datasets,
+by name. Each section is its own component, so switching sections starts
+with fresh filters and cursors.
 
-`GithubPreview` waits for the dataset catalogue and offers the repository
-filter only when the dataset has a `repository_id` column, and the date
-filter only when it has a time column, so it never sends a parameter the
-dataset rejects (a 422). Requests send `limit` and `cursor` (see below),
-`search`, `sort` (`col` or `-col`, three-state), `since`/`until`
-(`YYYY-MM-DD`, until exclusive) and `repository_id`. Columns the catalogue
+Every section renders [`DatasetPreview`](src/sources/shared/DatasetPreview.tsx),
+which waits for the dataset catalogue and offers the entity filter only when
+the dataset's columns allow it, and the date filter only when it has a time
+column, so it never sends a parameter the dataset rejects (a 422). The date
+picker is bounded by the dashboard's date range only on sections whose time
+column that range describes (`dateBounds`: git's commits, files and diffs;
+GitHub's issues, pull requests and releases; Jira's issues); elsewhere, such
+as comments created after the last issue, bounds would hide valid dates, so
+the picker is unrestricted. The
+entity filter's options are the platform dashboard's `entities`, and the
+source says how to apply one (`DatasetEntityFilter`): a repository is
+`repository_id=`; a Jira project (`<site_id>:<jira_id>`) is
+`site_id=&project_jira_id=`, on the datasets that have both columns.
+Requests send `limit` and `cursor` (see below), `search`, `sort` (`col` or
+`-col`, three-state), `since`/`until` (`YYYY-MM-DD`, until exclusive) and
+the entity's columns. Columns the catalogue
 marks unsortable (long text, JSON) can't be sorted. The response is
 `{count, limit, next_cursor, results}`; columns are derived from the rows.
 
-Paging is by keyset cursor, so pages open in order: `GithubPreview` keeps
+Paging is by keyset cursor, so pages open in order: `DatasetPreview` keeps
 the cursors it has seen (`cursors[n]` fetches page `n + 1`) and records each
 page's `next_cursor`. The footer still numbers pages from `count`, but
 disables those past the last known cursor (`maxReachablePage`), including the
@@ -287,12 +308,38 @@ starts a `git` collection, built by `buildGithubCollectionParameters`
   until there is a repository and an option. Starting needs the researcher
   role; viewers see a notice and a disabled button.
 
+Jira's collect form (`JiraCollect`) starts a `jira` collection, built by
+`buildJiraCollectionParameters` (`jiraCollectParameters.ts`, unit-tested):
+
+```json
+{"platform": "jira", "parameters": {
+  "site": "https://your-org.atlassian.net", "projects": ["PROJ"],
+  "issue_types": ["Bug"], "created_since": "2024-01-01T00:00:00Z",
+  "created_until": "2025-01-01T00:00:00Z", "since": "2025-06-01T00:00:00Z",
+  "commits": true}}
+```
+
+- **Site:** one per collection. Typed as a host, URL or Atlassian site name
+  (`your-org` → `https://your-org.atlassian.net`), with the sites Raise
+  knows offered as suggestions; the API checks it against `JIRA_HOSTS`.
+- **Projects** are added by key or by any Jira URL of the project (board,
+  backlog, issue; `parseJiraUrl`), which also fills an empty site and is
+  refused for another site. The dialog offers the chosen site's projects
+  Raise already has.
+- **Issues** are always collected with comments, changelogs, worklogs,
+  links and sprints. Optional: comma-separated issue types, "Linked
+  commits", the creation window and "Only refresh issues updated since"
+  (`since`); unset options are left out.
+- With no `active` Jira credential, the form warns that the collection would
+  fail.
+
 ### Jobs (collections)
 
 Rows are collections, newest first (the list returns a bare array; the page
 loads up to 1,000 and paginates in memory). Each shows its repositories
-(URLs and `repository_ids`, named from git's `repositories` dataset), what it
-mines, its creation time, progress (`jobs_done`/`jobs_expected`, plus failed
+(URLs and `repository_ids`, named from git's `repositories` dataset) or, for
+Jira, its site and project keys, what it mines (Jira: issue types, dates and
+linked commits), its creation time, progress (`jobs_done`/`jobs_expected`, plus failed
 jobs) and status. `formatStatusItem` maps `running`, `completed`, `partial`
 (settled with failures) and `canceled`. Researchers can cancel a running
 collection, or run a settled one again: there is no restart endpoint, so this
@@ -311,9 +358,9 @@ the log existed show no errors.
 **Login:** a standalone form (no sidebar). There is no self-signup; the page
 says to ask an admin.
 
-**Overview:** builds selector options from the unscoped `github` dashboard's
-`entities` and requests cards, graphs, and date bounds for both platforms
-separately. `OverviewShared.ts` holds the Go adapters and the interval rule. Shared
+**Overview:** builds selector options from the unscoped dashboard's
+`entities` (`github`, or `jira` for projects) and requests cards, graphs and
+date bounds for each platform the source reads, separately. `OverviewShared.ts` holds the Go adapters and the interval rule. Shared
 `components/overview/` components render the layout.
 
 **Collect:** source-specific forms compose `components/collect/`, with modals
@@ -321,7 +368,7 @@ for repositories and source-specific extra controls.
 `runCollectWithFeedback` handles submission toasts and navigation to Jobs.
 
 **Preview:** a table of sections names a platform and dataset for
-`GithubPreview`, which owns filters, paging, sort, export and cell modals.
+`DatasetPreview`, which owns filters, paging, sort, export and cell modals.
 `PreviewShared.ts` handles column visibility, three-state sorting, and value
 formatting. `count` drives server-side pagination.
 
@@ -355,6 +402,20 @@ repository a delete button whose dialog lists what will go and needs the
 repository's path typed. Both refresh dashboards, previews and repository
 lists. A 409 (jobs of the repository still running) is shown as a toast or in
 the dialog.
+
+**Projects** (`/entities?source=jira`): admin only, built like Repositories
+from the same `DataManagement` pieces. The list is Jira's `sites` and
+`projects` datasets, projects grouped under their site and filtered in the
+browser by key, name or host. Selecting a project loads its parts (issues,
+comments, changelog, worklogs, issue links, sprints, linked commits), each
+with a remove button; `shared_count` counts links and sprints that issues of
+other projects also have, which removing keeps. Deleting a project needs its
+key typed. Each site row has a delete button whose dialog lists its projects
+and user count and needs the host typed. Since deleting a site deletes every
+project on it, the button (and the dialog's submit) stays disabled until the
+project list has loaded and isn't refreshing; if either list fails, an error
+with a Retry button replaces the list, or sits above the last loaded one. A 409 means a Jira collection on
+the site is still running.
 
 **Sidebar footer:** the user with change-password and log-out buttons, then
 one row with a compact **API docs** button and the theme toggle, an icon
@@ -406,17 +467,15 @@ When adding a source or section within this structure:
 
 Done: same-origin serving (Vite proxy and nginx), session login and logout,
 role-aware UI, user management, password change, credential
-management, the GitHub
-overview, collect and preview screens, exports, and the collections (Jobs)
-screen.
+management, the GitHub and Jira overview, collect, preview and entities
+screens, exports, and the collections (Jobs) screen.
 
 Still to do:
 
 | Area | Notes |
 |---|---|
 | Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Jira and Stack Overflow), drive them from `GET /api/platforms`. |
-| Jira | The Go backend has Jira's collections, dashboard and datasets (backend-go architecture.md §4.4); the screens are next. Add its modules to `registry.ts` on the generic dashboard, dataset and collection modules, remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. The old screens remain in git history for reference. |
-| Stack Overflow | Its Go collection jobs are TODO (backend-go architecture.md §12). Its frontend module (built for the Django API) was removed; once the backend has it, follow the same steps as for Jira. |
+| Stack Overflow | Its Go collection jobs are TODO (backend-go architecture.md §12). Its frontend module (built for the Django API) was removed; once the backend has it, add its modules to `registry.ts` on the generic dashboard, dataset and collection modules (as Jira's are), remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. |
 
 Not planned:
 

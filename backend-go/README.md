@@ -503,6 +503,37 @@ curl -b cookies -X DELETE http://localhost:8000/api/repositories/1              
   running. Wait for its collections, or cancel them.
 - Reading the parts needs any role; removing needs admin.
 
+### Managing Jira projects (admin)
+
+```sh
+curl -b cookies http://localhost:8000/api/jira/sites/1/projects/10000/data
+# {"project": {"site_id": 1, "jira_id": "10000", "key": "PROJ", …}, "parts": [
+#   {"platform": "jira", "key": "issues", "label": "Issues", "item_count": 250, "shared_count": 0, …},
+#   {"platform": "jira", "key": "links", "label": "Issue links", "item_count": 40, "shared_count": 3, …}, …]}
+
+curl -b cookies -X DELETE http://localhost:8000/api/jira/sites/1/projects/10000/data/comments   # returns what remains
+curl -b cookies -X DELETE http://localhost:8000/api/jira/sites/1/projects/10000                 # 204
+curl -b cookies -X DELETE http://localhost:8000/api/jira/sites/1                                # 204
+```
+
+Sites and projects are listed by the `sites` and `projects`
+[datasets](#previews-and-exports); a project is identified by its site's
+`id` and its own `jira_id`.
+
+- **Parts:** `issues`, `comments`, `changelog`, `worklogs`, `links`,
+  `sprints` (with the issues' memberships) and `commits` (development-panel
+  links). Removing `issues` removes every other part too, since the others
+  find their project through their issue.
+- **Projects share links and sprints.** A link between issues of two
+  projects, or a sprint with issues of both, counts in `shared_count`;
+  removing a part, or deleting the project, keeps it for the other project.
+- **Users belong to the site**, not to a project: deleting a project keeps
+  them, deleting the site removes them with everything else on it.
+- All three are refused with **409** while any Jira job of the site is
+  queued or running. Wait for its collections, or cancel them. A collection
+  started during a deletion waits for it to finish.
+- Reading the parts needs any role; removing needs admin.
+
 ### Reading mined data
 
 | Endpoint | Returns |
@@ -516,6 +547,7 @@ with its nested data:
 |---|---|
 | `GET /api/repositories/{id}` | One registered repository and the forges that host it |
 | `GET /api/repositories/{id}/data` | What was mined for it, part by part (see [Managing repositories](#managing-repositories-admin)) |
+| `GET /api/jira/sites/{site_id}/projects/{jira_id}/data` | What was mined for a Jira project, part by part (see [Managing Jira projects](#managing-jira-projects-admin)) |
 | `GET /api/repositories/{id}/commits/{sha}?diffs=` | One commit with its changed files; with `diffs=true`, each file's diff too, once mined |
 | `GET /api/github/repositories/{id}` | GitHub repository metadata, plus `contributor_count` computed from the mined commits (`null` until they are mined) |
 | `GET /api/github/repositories/{id}/issues/{number}` | One issue or pull request with its comments and timeline events |
@@ -658,8 +690,9 @@ more than once.
   commit enrichment (logins, signatures, introducing pull requests),
   releases with their assets, and the profiles of the accounts involved.
 - **Jira** (Cloud REST API): issues of projects with comments, changelogs,
-  worklogs, links, sprints and, on request, development-panel commits.
-  Tested against a simulated site so far, not yet a live one.
+  worklogs, links, sprints and, on request, development-panel commits;
+  removing a site, a project or part of a project's data. Tested against a
+  simulated site so far, not yet a live one.
 - **Dashboards:** cards and time-series graphs for git, GitHub and Jira, in a
   format shared by all platforms.
 - **Previews and exports:** every git, GitHub and Jira table, with filters,

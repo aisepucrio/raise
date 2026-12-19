@@ -17,7 +17,9 @@ import {
   useDashboardQuery,
   useDatasetCatalogueQuery,
   useDatasetPreviewQuery,
+  type DatasetColumn,
   type DatasetFilters,
+  type PlatformId,
 } from "@/data";
 import { buildSelectOptions } from "@/sources/shared/AllShared";
 import {
@@ -33,27 +35,47 @@ import {
   PreviewExportModal,
 } from "@/components/preview/PreviewExportModal";
 
-export type GithubPreviewProps = {
+// Scopes a dataset to one of its platform's dashboard entities (a
+// repository, a Jira project), for the datasets whose columns allow it.
+export type DatasetEntityFilter = {
+  label: string;
+  allOptionLabel: string;
+  // Whether the dataset can be filtered by entity, from its columns.
+  appliesTo: (columns: ReadonlyMap<string, DatasetColumn>) => boolean;
+  // The column filters that select the entity with this dashboard ID.
+  toColumns: (entityId: string) => Record<string, string>;
+};
+
+export type DatasetPreviewProps = {
   idPrefix: string;
-  // The Go dataset behind this section: `git` for commits, `github` otherwise.
-  platform: "git" | "github";
+  // The Go platform and dataset behind this section.
+  platform: PlatformId;
   dataset: string;
+  entityFilter: DatasetEntityFilter;
+  // Whether the platform dashboard's date range describes this dataset's
+  // time column, so it can bound the date picker. Dashboards span only some
+  // tables (git: commits; GitHub: issues and releases; Jira: issues);
+  // elsewhere, e.g. comments created after the last issue, the bounds would
+  // hide valid dates, so the picker stays unrestricted.
+  dateBoundsFromDashboard?: boolean;
   itemsLabel: string;
   emptyStateMessage: string;
   loadErrorMessage: string;
 };
 
 // A page of one dataset (backend-go architecture.md §9.2). Which filters
-// apply comes from the dataset catalogue: the repository filter needs a
-// `repository_id` column, the date filter a time column.
-export function GithubPreview({
+// apply comes from the dataset catalogue: the entity filter needs the columns
+// `entityFilter.appliesTo` asks for, the date filter a time column.
+export function DatasetPreview({
   idPrefix,
   platform,
   dataset,
+  entityFilter,
+  dateBoundsFromDashboard = false,
   itemsLabel,
   emptyStateMessage,
   loadErrorMessage,
-}: GithubPreviewProps) {
+}: DatasetPreviewProps) {
   // Screen filters.
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -83,27 +105,30 @@ export function GithubPreview({
     () => new Map(datasetInfo?.columns.map((c) => [c.name, c]) ?? []),
     [datasetInfo],
   );
-  const hasRepositoryFilter = columnInfo.has("repository_id");
+  const hasEntityFilter = entityFilter.appliesTo(columnInfo);
   const hasDateFilter = Boolean(datasetInfo?.time_column);
 
-  // Repositories the platform's dashboard can be scoped to.
-  const { data: dashboardData, isPending: isRepositoryListPending } =
+  // Entities (repositories, projects) the platform's dashboard can be
+  // scoped to.
+  const { data: dashboardData, isPending: isEntityListPending } =
     useDashboardQuery(platform);
-  const repositoryOptions = useMemo(
+  const entityOptions = useMemo(
     () => buildSelectOptions(dashboardData?.entities),
     [dashboardData?.entities],
   );
 
-  // The dashboard's date range bounds the date picker. Its timestamp is the
-  // time column of most datasets (github_created_at, authored_at).
+  // The dashboard's date range bounds the date picker, where it describes
+  // this dataset (see dateBoundsFromDashboard).
+  const boundByDashboard = hasDateFilter && dateBoundsFromDashboard;
   const dateRangeQuery = useDashboardDateRangeQuery(
     platform,
     selectedSourceId || undefined,
-    { enabled: hasDateFilter },
+    { enabled: boundByDashboard },
   );
   const dateBounds = useMemo(
-    () => mergeDateRanges([dateRangeQuery.data]),
-    [dateRangeQuery.data],
+    () =>
+      boundByDashboard ? mergeDateRanges([dateRangeQuery.data]) : undefined,
+    [boundByDashboard, dateRangeQuery.data],
   );
 
   const sort = useMemo(() => resolvePreviewOrdering(sortState), [sortState]);
@@ -125,8 +150,8 @@ export function GithubPreview({
       // accepts YYYY-MM-DD as midnight UTC.
       ...(hasDateFilter && startDate ? { since: startDate } : {}),
       ...(hasDateFilter && endDate ? { until: nextDay(endDate) } : {}),
-      ...(hasRepositoryFilter && selectedSourceId
-        ? { columns: { repository_id: selectedSourceId } }
+      ...(hasEntityFilter && selectedSourceId
+        ? { columns: entityFilter.toColumns(selectedSourceId) }
         : {}),
     }),
     [
@@ -135,7 +160,8 @@ export function GithubPreview({
       hasDateFilter,
       startDate,
       endDate,
-      hasRepositoryFilter,
+      hasEntityFilter,
+      entityFilter,
       selectedSourceId,
     ],
   );
@@ -205,11 +231,11 @@ export function GithubPreview({
   // The filters the export applies, in words, for the export dialog.
   const appliedFilters = useMemo(() => {
     const out: string[] = [];
-    if (hasRepositoryFilter && selectedSourceId) {
-      const name = repositoryOptions.find(
+    if (hasEntityFilter && selectedSourceId) {
+      const name = entityOptions.find(
         (o) => o.value === selectedSourceId,
       )?.label;
-      out.push(`Repository: ${name ?? selectedSourceId}`);
+      out.push(`${entityFilter.label}: ${name ?? selectedSourceId}`);
     }
     if (hasDateFilter && (startDate || endDate)) {
       const column = datasetInfo?.time_column ?? "date";
@@ -229,9 +255,10 @@ export function GithubPreview({
     }
     return out;
   }, [
-    hasRepositoryFilter,
+    hasEntityFilter,
+    entityFilter.label,
     selectedSourceId,
-    repositoryOptions,
+    entityOptions,
     hasDateFilter,
     startDate,
     endDate,
@@ -287,15 +314,15 @@ export function GithubPreview({
         onExport={() => setIsExportModalOpen(true)}
         isExportPending={false}
       >
-        {hasRepositoryFilter ? (
+        {hasEntityFilter ? (
           <SourceSelectFilter
             id={`${idPrefix}-source`}
-            label="Repository"
+            label={entityFilter.label}
             value={selectedSourceId}
             onChange={setSelectedSourceId}
-            options={repositoryOptions}
-            allOptionLabel="All repositories"
-            isOptionsPending={isRepositoryListPending}
+            options={entityOptions}
+            allOptionLabel={entityFilter.allOptionLabel}
+            isOptionsPending={isEntityListPending}
             wrapperClassName="min-w-0 flex-1 xl:min-w-44"
             className="font-semibold"
           />

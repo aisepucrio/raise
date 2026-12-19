@@ -51,18 +51,9 @@ type Enricher interface {
 const CommitDataKey = "commits"
 
 // DataPart is one kind of data mined for a repository, which an admin can
-// review and remove on its own (GET /api/repositories/{id}/data).
-type DataPart struct {
-	Platform    platform.ID `json:"platform"`
-	Key         string      `json:"key" doc:"Unique within the platform; the path segment that removes it"`
-	Label       string      `json:"label"`
-	Description string      `json:"description" doc:"What it holds, and what removing it also removes"`
-	ItemCount   int64       `json:"item_count"`
-	// SharedCount counts items that other repositories (forks) also contain.
-	// Removing the part keeps them for those repositories.
-	SharedCount int64      `json:"shared_count" doc:"Items other repositories also contain; removing the part keeps them"`
-	LastMinedAt *time.Time `json:"last_mined_at"`
-}
+// review and remove on its own (GET /api/repositories/{id}/data). Its
+// definition is shared with standalone sources (platform.DataPart).
+type DataPart = platform.DataPart
 
 type CloneAuth struct {
 	Username string

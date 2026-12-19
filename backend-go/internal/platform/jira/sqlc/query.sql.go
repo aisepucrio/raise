@@ -181,6 +181,246 @@ func (q *Queries) DashboardLastMinedAt(ctx context.Context, arg DashboardLastMin
 	return last_mined_at, err
 }
 
+const deleteProject = `-- name: DeleteProject :exec
+DELETE FROM jira_projects WHERE site_id = $1 AND jira_id = $2
+`
+
+type DeleteProjectParams struct {
+	SiteID int64  `json:"site_id"`
+	JiraID string `json:"jira_id"`
+}
+
+func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) error {
+	_, err := q.db.Exec(ctx, deleteProject, arg.SiteID, arg.JiraID)
+	return err
+}
+
+const deleteProjectChangeItems = `-- name: DeleteProjectChangeItems :exec
+DELETE FROM jira_issue_change_items ci USING jira_issue_changes c, jira_issues i
+WHERE ci.site_id = $1 AND c.site_id = ci.site_id AND c.jira_id = ci.change_jira_id
+  AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id AND i.project_jira_id = $2::text
+`
+
+type DeleteProjectChangeItemsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectChangeItems(ctx context.Context, arg DeleteProjectChangeItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectChangeItems, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectChanges = `-- name: DeleteProjectChanges :exec
+DELETE FROM jira_issue_changes c USING jira_issues i
+WHERE c.site_id = $1 AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = $2::text
+`
+
+type DeleteProjectChangesParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectChanges(ctx context.Context, arg DeleteProjectChangesParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectChanges, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectComments = `-- name: DeleteProjectComments :exec
+DELETE FROM jira_issue_comments c USING jira_issues i
+WHERE c.site_id = $1 AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = $2::text
+`
+
+type DeleteProjectCommentsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectComments(ctx context.Context, arg DeleteProjectCommentsParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectComments, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectCommits = `-- name: DeleteProjectCommits :exec
+DELETE FROM jira_issue_commits c USING jira_issues i
+WHERE c.site_id = $1 AND i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
+  AND i.project_jira_id = $2::text
+`
+
+type DeleteProjectCommitsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectCommits(ctx context.Context, arg DeleteProjectCommitsParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectCommits, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectIssueSprints = `-- name: DeleteProjectIssueSprints :many
+DELETE FROM jira_issue_sprints s USING jira_issues i
+WHERE s.site_id = $1 AND i.site_id = s.site_id AND i.jira_id = s.issue_jira_id
+  AND i.project_jira_id = $2::text
+RETURNING s.sprint_jira_id
+`
+
+type DeleteProjectIssueSprintsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+// The project's issues' sprint memberships; returns the sprints they were
+// in, for DeleteUnusedSprints.
+func (q *Queries) DeleteProjectIssueSprints(ctx context.Context, arg DeleteProjectIssueSprintsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteProjectIssueSprints, arg.SiteID, arg.ProjectJiraID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var sprint_jira_id string
+		if err := rows.Scan(&sprint_jira_id); err != nil {
+			return nil, err
+		}
+		items = append(items, sprint_jira_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteProjectIssues = `-- name: DeleteProjectIssues :exec
+DELETE FROM jira_issues WHERE site_id = $1 AND project_jira_id = $2::text
+`
+
+type DeleteProjectIssuesParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectIssues(ctx context.Context, arg DeleteProjectIssuesParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectIssues, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectLinks = `-- name: DeleteProjectLinks :exec
+DELETE FROM jira_issue_links l
+WHERE l.site_id = $1
+  AND EXISTS (SELECT 1 FROM jira_issues i
+              WHERE i.site_id = l.site_id AND i.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                AND i.project_jira_id = $2::text)
+  AND NOT EXISTS (SELECT 1 FROM jira_issues o
+                  WHERE o.site_id = l.site_id AND o.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                    AND o.project_jira_id <> $2::text)
+`
+
+type DeleteProjectLinksParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+// Links of the project's issues, except those an issue of another project
+// also has, which are kept for it.
+func (q *Queries) DeleteProjectLinks(ctx context.Context, arg DeleteProjectLinksParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectLinks, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteProjectWorklogs = `-- name: DeleteProjectWorklogs :exec
+DELETE FROM jira_worklogs w USING jira_issues i
+WHERE w.site_id = $1 AND i.site_id = w.site_id AND i.jira_id = w.issue_jira_id
+  AND i.project_jira_id = $2::text
+`
+
+type DeleteProjectWorklogsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+func (q *Queries) DeleteProjectWorklogs(ctx context.Context, arg DeleteProjectWorklogsParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectWorklogs, arg.SiteID, arg.ProjectJiraID)
+	return err
+}
+
+const deleteSite = `-- name: DeleteSite :exec
+DELETE FROM jira_sites WHERE id = $1
+`
+
+// Every Jira table cascades from its site.
+func (q *Queries) DeleteSite(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteSite, id)
+	return err
+}
+
+const deleteUnusedSprints = `-- name: DeleteUnusedSprints :exec
+DELETE FROM jira_sprints sp
+WHERE sp.site_id = $1 AND sp.jira_id = ANY ($2::text[])
+  AND NOT EXISTS (SELECT 1 FROM jira_issue_sprints o WHERE o.site_id = sp.site_id AND o.sprint_jira_id = sp.jira_id)
+`
+
+type DeleteUnusedSprintsParams struct {
+	SiteID        int64    `json:"site_id"`
+	SprintJiraIds []string `json:"sprint_jira_ids"`
+}
+
+// Of the given sprints, those no issue is in any more. Run as a separate
+// statement after DeleteProjectIssueSprints, so it sees that deletion.
+func (q *Queries) DeleteUnusedSprints(ctx context.Context, arg DeleteUnusedSprintsParams) error {
+	_, err := q.db.Exec(ctx, deleteUnusedSprints, arg.SiteID, arg.SprintJiraIds)
+	return err
+}
+
+const getProject = `-- name: GetProject :one
+SELECT p.site_id, s.base_url, p.jira_id, p.key, p.name, p.first_mined_at, p.last_mined_at
+FROM jira_projects p JOIN jira_sites s ON s.id = p.site_id
+WHERE p.site_id = $1 AND p.jira_id = $2
+`
+
+type GetProjectParams struct {
+	SiteID int64  `json:"site_id"`
+	JiraID string `json:"jira_id"`
+}
+
+type GetProjectRow struct {
+	SiteID       int64     `json:"site_id"`
+	BaseURL      string    `json:"base_url"`
+	JiraID       string    `json:"jira_id"`
+	Key          string    `json:"key"`
+	Name         string    `json:"name"`
+	FirstMinedAt time.Time `json:"first_mined_at"`
+	LastMinedAt  time.Time `json:"last_mined_at"`
+}
+
+func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (GetProjectRow, error) {
+	row := q.db.QueryRow(ctx, getProject, arg.SiteID, arg.JiraID)
+	var i GetProjectRow
+	err := row.Scan(
+		&i.SiteID,
+		&i.BaseURL,
+		&i.JiraID,
+		&i.Key,
+		&i.Name,
+		&i.FirstMinedAt,
+		&i.LastMinedAt,
+	)
+	return i, err
+}
+
+const getSiteURL = `-- name: GetSiteURL :one
+SELECT base_url FROM jira_sites WHERE id = $1
+`
+
+func (q *Queries) GetSiteURL(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getSiteURL, id)
+	var base_url string
+	err := row.Scan(&base_url)
+	return base_url, err
+}
+
 const listDashboardEntities = `-- name: ListDashboardEntities :many
 SELECT p.site_id, p.jira_id, p.key, p.name, s.base_url
 FROM jira_projects p JOIN jira_sites s ON s.id = p.site_id
@@ -226,6 +466,106 @@ func (q *Queries) ListDashboardEntities(ctx context.Context, arg ListDashboardEn
 		return nil, err
 	}
 	return items, nil
+}
+
+const projectDataCounts = `-- name: ProjectDataCounts :one
+WITH issues AS (
+    SELECT jira_id, last_mined_at FROM jira_issues
+    WHERE site_id = $1 AND project_jira_id = $2::text
+), links AS (
+    SELECT l.jira_id, l.last_mined_at,
+           EXISTS (SELECT 1 FROM jira_issues o
+                   WHERE o.site_id = l.site_id AND o.jira_id IN (l.outward_issue_jira_id, l.inward_issue_jira_id)
+                     AND o.project_jira_id <> $2::text) AS shared
+    FROM jira_issue_links l
+    WHERE l.site_id = $1
+      AND (l.outward_issue_jira_id IN (SELECT jira_id FROM issues) OR l.inward_issue_jira_id IN (SELECT jira_id FROM issues))
+), sprints AS (
+    SELECT s.sprint_jira_id, max(s.first_mined_at) AS last_mined_at,
+           EXISTS (SELECT 1 FROM jira_issue_sprints o
+                   JOIN jira_issues oi ON oi.site_id = o.site_id AND oi.jira_id = o.issue_jira_id
+                   WHERE o.site_id = $1 AND o.sprint_jira_id = s.sprint_jira_id
+                     AND oi.project_jira_id <> $2::text) AS shared
+    FROM jira_issue_sprints s
+    WHERE s.site_id = $1 AND s.issue_jira_id IN (SELECT jira_id FROM issues)
+    GROUP BY s.sprint_jira_id
+)
+SELECT
+    (SELECT count(*) FROM issues) AS issue_count,
+    (SELECT max(last_mined_at) FROM issues) AS issue_last_mined_at,
+    (SELECT count(*) FROM jira_issue_comments c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS comment_count,
+    (SELECT max(c.last_mined_at) FROM jira_issue_comments c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS comment_last_mined_at,
+    (SELECT count(*) FROM jira_issue_changes c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS change_count,
+    (SELECT max(c.first_mined_at) FROM jira_issue_changes c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS change_last_mined_at,
+    (SELECT count(*) FROM jira_worklogs w
+     WHERE w.site_id = $1 AND w.issue_jira_id IN (SELECT jira_id FROM issues)) AS worklog_count,
+    (SELECT max(w.last_mined_at) FROM jira_worklogs w
+     WHERE w.site_id = $1 AND w.issue_jira_id IN (SELECT jira_id FROM issues)) AS worklog_last_mined_at,
+    (SELECT count(*) FROM links) AS link_count,
+    (SELECT count(*) FROM links WHERE shared) AS link_shared_count,
+    (SELECT max(last_mined_at) FROM links) AS link_last_mined_at,
+    (SELECT count(*) FROM sprints) AS sprint_count,
+    (SELECT count(*) FROM sprints WHERE shared) AS sprint_shared_count,
+    (SELECT max(last_mined_at) FROM sprints) AS sprint_last_mined_at,
+    (SELECT count(*) FROM jira_issue_commits c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS commit_count,
+    (SELECT max(c.first_mined_at) FROM jira_issue_commits c
+     WHERE c.site_id = $1 AND c.issue_jira_id IN (SELECT jira_id FROM issues)) AS commit_last_mined_at
+`
+
+type ProjectDataCountsParams struct {
+	SiteID        int64  `json:"site_id"`
+	ProjectJiraID string `json:"project_jira_id"`
+}
+
+type ProjectDataCountsRow struct {
+	IssueCount         int64       `json:"issue_count"`
+	IssueLastMinedAt   interface{} `json:"issue_last_mined_at"`
+	CommentCount       int64       `json:"comment_count"`
+	CommentLastMinedAt interface{} `json:"comment_last_mined_at"`
+	ChangeCount        int64       `json:"change_count"`
+	ChangeLastMinedAt  interface{} `json:"change_last_mined_at"`
+	WorklogCount       int64       `json:"worklog_count"`
+	WorklogLastMinedAt interface{} `json:"worklog_last_mined_at"`
+	LinkCount          int64       `json:"link_count"`
+	LinkSharedCount    int64       `json:"link_shared_count"`
+	LinkLastMinedAt    interface{} `json:"link_last_mined_at"`
+	SprintCount        int64       `json:"sprint_count"`
+	SprintSharedCount  int64       `json:"sprint_shared_count"`
+	SprintLastMinedAt  interface{} `json:"sprint_last_mined_at"`
+	CommitCount        int64       `json:"commit_count"`
+	CommitLastMinedAt  interface{} `json:"commit_last_mined_at"`
+}
+
+// What was mined for a project, part by part. Rows nested in issues belong
+// to the project of their issue. A link or sprint is shared when an issue of
+// another project also has it.
+func (q *Queries) ProjectDataCounts(ctx context.Context, arg ProjectDataCountsParams) (ProjectDataCountsRow, error) {
+	row := q.db.QueryRow(ctx, projectDataCounts, arg.SiteID, arg.ProjectJiraID)
+	var i ProjectDataCountsRow
+	err := row.Scan(
+		&i.IssueCount,
+		&i.IssueLastMinedAt,
+		&i.CommentCount,
+		&i.CommentLastMinedAt,
+		&i.ChangeCount,
+		&i.ChangeLastMinedAt,
+		&i.WorklogCount,
+		&i.WorklogLastMinedAt,
+		&i.LinkCount,
+		&i.LinkSharedCount,
+		&i.LinkLastMinedAt,
+		&i.SprintCount,
+		&i.SprintSharedCount,
+		&i.SprintLastMinedAt,
+		&i.CommitCount,
+		&i.CommitLastMinedAt,
+	)
+	return i, err
 }
 
 const replaceIssueCommits = `-- name: ReplaceIssueCommits :exec

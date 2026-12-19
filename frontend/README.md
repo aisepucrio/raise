@@ -6,9 +6,8 @@ view summary charts, and preview or export mined data from GitHub, Jira, and
 Stack Overflow.
 
 It uses the Go backend in [`backend-go/`](../backend-go/): users log in with
-a session cookie, and the GitHub screens read the `git` and `github`
-platforms. Jira and Stack Overflow are shown as unavailable: Jira's screens
-aren't built yet (the backend can already mine it), and Stack Overflow's
+a session cookie, the GitHub screens read the `git` and `github` platforms,
+and the Jira screens read `jira`. Stack Overflow is shown as unavailable: its
 mining isn't ported. See [ARCHITECTURE.md](ARCHITECTURE.md) for the code organisation,
 API contracts, known gaps, and remaining migration work.
 
@@ -97,17 +96,17 @@ series); it does not test rendered pages or end-to-end flows. See the architectu
 | Route | Purpose |
 |---|---|
 | `/login` | The only public route. Other routes redirect here without a session and return to the requested page after logging in. |
-| `/` or `/overview?source=github` | Summary cards and time-series charts; filter by repository and dates. |
-| `/collect?source=github` | Configure and start mining (researcher or admin): pick or type repositories, choose what to collect (commits need no token; GitHub data needs one), optionally limit GitHub items by date. Successful submission opens Jobs. |
-| `/preview?source=github&section=issues` | Every git and GitHub dataset, grouped in the sidebar under Git and GitHub. Browse server-paginated data, search, sort, hide columns, inspect cells, and export the filtered table as JSON or CSV. |
+| `/` or `/overview?source=github` | Summary cards and time-series charts; filter by repository (Jira: project) and dates. |
+| `/collect?source=github` | Configure and start mining (researcher or admin): pick or type repositories, choose what to collect (commits need no token; GitHub data needs one), optionally limit GitHub items by date. On Jira (`source=jira`): a site, its projects (by key or any Jira URL), optional issue types, dates and linked commits; it needs a Jira token. Successful submission opens Jobs. |
+| `/preview?source=github&section=issues` | Every git and GitHub dataset, grouped in the sidebar under Git and GitHub (Jira: every Jira dataset). Browse server-paginated data, search, sort, hide columns, inspect cells, and export the filtered table as JSON or CSV. |
 | `/jobs` | Collections with their progress, polled every five seconds while one runs; view a collection's error log, cancel running ones or run a settled one again. |
 | `/credentials` | Researchers see the lab's platform tokens (status, quota left, secret hints); admins add, re-test and delete them. Tokens are tested as they are added. |
-| `/entities?source=github` | Admin only. Named after what the platform mines from: **Repositories** on GitHub (Projects on Jira, Tags on Stack Overflow, once they are available). On GitHub: list repositories, see what was collected for each (items per kind of data, shared with forks, last collected), remove one kind of data, or delete a repository with everything collected for it. |
+| `/entities?source=github` | Admin only. Named after what the platform mines from: **Repositories** on GitHub, **Projects** on Jira (Tags on Stack Overflow, once available). On GitHub: list repositories, see what was collected for each (items per kind of data, shared with forks, last collected), remove one kind of data, or delete a repository with everything collected for it. On Jira: the same for projects, grouped by site, and deleting a whole site with its projects and users. |
 | `/users` | Admin only: list users; add them, edit them (username, role, active or disabled, password reset) and delete them. Admins can't change their own role or status or delete themselves. `/register` redirects here. |
 | `/password` | Any user: change their own password (current password, then the new one twice). Opened from the lock button next to **Log out**. |
 
 Supported `source` values are `github`, `jira`, and `stackoverflow`. The default
-is GitHub. Jira and Stack Overflow show an "unavailable" notice. Preview sections and URL normalisation are documented in
+is GitHub. Stack Overflow shows an "unavailable" notice. Preview sections and URL normalisation are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md#3-routing-and-state).
 
 ## Containers and serving the build

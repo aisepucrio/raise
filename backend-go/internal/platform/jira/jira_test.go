@@ -16,6 +16,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"raise/internal/apperr"
 	"raise/internal/jobkit"
 	"raise/internal/platform"
 )
@@ -594,6 +595,16 @@ func TestHasCommits(t *testing.T) {
 func TestADFTextPlainString(t *testing.T) {
 	if got := adfText(json.RawMessage(`"plain"`)); got != "plain" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// ---- handlers.go ----
+
+func TestDeleteUnknownPart(t *testing.T) {
+	// Unknown keys fail before any query, so no database is needed.
+	err := deletePart(context.Background(), nil, 1, "10000", "users")
+	if !errors.Is(err, apperr.ErrNotFound) {
+		t.Errorf("deletePart(users) = %v, want ErrNotFound", err)
 	}
 }
 

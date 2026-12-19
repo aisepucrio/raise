@@ -148,3 +148,17 @@ type Deps struct {
 	HTTP        *http.Client
 	Logger      *slog.Logger
 }
+
+// DataPart is one kind of mined data that an admin can review and remove on
+// its own: a part of a git repository (git.Enricher) or of a Jira project.
+type DataPart struct {
+	Platform    ID     `json:"platform"`
+	Key         string `json:"key" doc:"Unique within the platform; the path segment that removes it"`
+	Label       string `json:"label"`
+	Description string `json:"description" doc:"What it holds, and what removing it also removes"`
+	ItemCount   int64  `json:"item_count"`
+	// SharedCount counts items that other repositories (forks) or projects
+	// also contain. Removing the part keeps them for those.
+	SharedCount int64      `json:"shared_count" doc:"Items other repositories or projects also contain; removing the part keeps them"`
+	LastMinedAt *time.Time `json:"last_mined_at"`
+}

@@ -23,6 +23,15 @@ export const endpoints = {
   repositoryDataPart: (id: number, platform: PlatformId, key: string) =>
     `/api/repositories/${id}/data/${platform}/${encodeURIComponent(key)}`,
 
+  // ==> JIRA SITES AND PROJECTS (listed through Jira's datasets)
+  jiraSite: (siteId: number) => `/api/jira/sites/${siteId}`,
+  jiraProject: (siteId: number, jiraId: string) =>
+    `/api/jira/sites/${siteId}/projects/${encodeURIComponent(jiraId)}`,
+  jiraProjectData: (siteId: number, jiraId: string) =>
+    `/api/jira/sites/${siteId}/projects/${encodeURIComponent(jiraId)}/data`,
+  jiraProjectDataPart: (siteId: number, jiraId: string, key: string) =>
+    `/api/jira/sites/${siteId}/projects/${encodeURIComponent(jiraId)}/data/${encodeURIComponent(key)}`,
+
   // ==> DASHBOARDS (every platform with `has_dashboard`)
   dashboard: (platform: PlatformId) => `/api/${platform}/dashboard`,
   dashboardGraph: (platform: PlatformId) => `/api/${platform}/dashboard/graph`,

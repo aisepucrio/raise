@@ -3,7 +3,8 @@ export const sourceIds = ["github", "jira", "stackoverflow"] as const;
 
 // Sections of preview available for each source. GitHub's are every git and
 // GitHub dataset (backend-go architecture.md §9.2), in the order of the
-// sidebar, grouped by platform (sectionPreviewGroupsBySource).
+// sidebar, grouped by platform (sectionPreviewGroupsBySource); Jira's are
+// every Jira dataset.
 export const sectionPreviewIdsBySource = {
   github: [
     "repositories",
@@ -24,7 +25,19 @@ export const sectionPreviewIdsBySource = {
     "release-assets",
     "users",
   ],
-  jira: ["users", "issues", "comments", "sprints"],
+  jira: [
+    "projects",
+    "issues",
+    "comments",
+    "changelog",
+    "worklogs",
+    "links",
+    "sprints",
+    "issue-sprints",
+    "issue-commits",
+    "users",
+    "sites",
+  ],
   stackoverflow: ["questions"],
 } as const satisfies Record<SourceId, readonly string[]>;
 
@@ -67,10 +80,17 @@ export const sectionPreviewLabelsBySource: {
     users: "Users",
   },
   jira: {
-    users: "Users",
+    projects: "Projects",
     issues: "Issues",
     comments: "Comments",
+    changelog: "Changelog",
+    worklogs: "Worklogs",
+    links: "Issue links",
     sprints: "Sprints",
+    "issue-sprints": "Issue sprints",
+    "issue-commits": "Linked commits",
+    users: "Users",
+    sites: "Sites",
   },
   stackoverflow: {
     questions: "Questions",
@@ -95,6 +115,7 @@ export const foldedSectionPreviewIdsBySource: {
     "github-commits",
     "release-assets",
   ],
+  jira: ["issue-sprints", "issue-commits", "sites"],
 };
 
 export function isSectionPreviewFolded<S extends SourceId>(
@@ -147,7 +168,7 @@ export const sourceEntityLabels: Record<
   jira: {
     title: "Projects",
     description:
-      "Every registered Jira project and what was collected for it.",
+      "Every collected Jira project, by site, and what was collected for it. Remove a project or a whole site with its data, or only part of a project's data.",
   },
   stackoverflow: {
     title: "Tags",
@@ -159,7 +180,6 @@ export const sourceEntityLabels: Record<
 // They have no modules in registry.ts; their screens show a notice until
 // their collection jobs are ported (backend-go architecture.md §12).
 export const unavailableSourceReasons: Partial<Record<SourceId, string>> = {
-  jira: "The Jira screens aren't built yet. Jira can be mined through the API (see the backend README).",
   stackoverflow:
     "Stack Overflow mining isn't available in the new backend yet.",
 };
@@ -176,7 +196,7 @@ export const defaultSectionPreviewIdBySource: {
   [S in SourceId]: SectionPreviewIdBySource[S];
 } = {
   github: "issues",
-  jira: sectionPreviewIdsBySource.jira[0],
+  jira: "issues",
   stackoverflow: sectionPreviewIdsBySource.stackoverflow[0],
 };
 

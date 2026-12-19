@@ -50,9 +50,8 @@ When working in `frontend/`, read these first and follow them:
 The frontend talks to `backend-go/` only, through the same origin (the Vite
 dev proxy or nginx). When frontend work touches the API, also read the Go
 backend docs above and check its published OpenAPI contract; distinguish
-implemented behaviour from planned work. The frontend shows Jira and Stack
-Overflow as unavailable: Jira's Go backend exists but its screens don't yet,
-and Stack Overflow has no Go backend yet.
+implemented behaviour from planned work. The frontend shows Stack Overflow
+as unavailable: it has no Go backend yet.
 
 ## Keep the docs up to date
 

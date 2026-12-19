@@ -1,20 +1,9 @@
 import type { PlatformId } from "../../api/endpoints";
 import type { Repository } from "../collections/collectionTypes";
+import type { DataPart } from "../shared";
 
-// One kind of data mined for a repository, which an admin can remove on its
-// own (GET /api/repositories/{id}/data).
-export type RepositoryDataPart = {
-  platform: PlatformId;
-  // Unique within the platform; names the part in the remove request.
-  key: string;
-  label: string;
-  // What it holds, and what removing it also removes.
-  description: string;
-  item_count: number;
-  // Items other repositories (forks) also contain; removing keeps them.
-  shared_count: number;
-  last_mined_at: string | null;
-};
+// One kind of data mined for a repository (GET /api/repositories/{id}/data).
+export type RepositoryDataPart = DataPart;
 
 export type RepositoryRemote = {
   platform: PlatformId;
