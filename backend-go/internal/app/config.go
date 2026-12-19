@@ -34,6 +34,10 @@ type Config struct {
 	GitHubConcurrency int      `env:"GITHUB_CONCURRENCY" envDefault:"20"`
 	GitLabHosts       []string `env:"GITLAB_HOSTS" envDefault:"gitlab.com" envSeparator:","`
 
+	// Sources
+	JiraHosts       []string `env:"JIRA_HOSTS" envDefault:"*.atlassian.net" envSeparator:","`
+	JiraConcurrency int      `env:"JIRA_CONCURRENCY" envDefault:"10"`
+
 	// First admin, created by the API while the database has no users.
 	AdminUsername string `env:"ADMIN_USERNAME"`
 	AdminPassword string `env:"ADMIN_PASSWORD"`

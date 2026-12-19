@@ -128,7 +128,17 @@ type Lease interface {
 // credential has quota it returns *jobkit.RateLimitedError; when none exist it
 // returns an error wrapping jobkit.ErrNoCredential.
 type Leaser interface {
+	// Lease picks the credential with the most quota left in scope.
 	Lease(ctx context.Context, platform ID, scope string) (Lease, error)
+	// Candidates lists the platform's active credentials, by ID. A platform
+	// whose credentials can see different data (Jira accounts with different
+	// permissions) picks one and pins it with LeaseID, so every job of a
+	// collection sees the same data.
+	Candidates(ctx context.Context, platform ID) ([]int64, error)
+	// LeaseID leases one credential. While it is exhausted in scope it
+	// returns *jobkit.RateLimitedError; once it is invalid or deleted, an
+	// error wrapping jobkit.ErrNoCredential.
+	LeaseID(ctx context.Context, platform ID, scope string, id int64) (Lease, error)
 }
 
 // Deps are the shared dependencies handed to every platform constructor.

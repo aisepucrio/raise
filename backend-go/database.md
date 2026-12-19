@@ -134,7 +134,12 @@ erDiagram
     github_releases ||--o{ github_release_assets : has
     github_users ||--o{ github_issues : "referenced by *_login"
     repositories ||--o{ gitlab_issues : "enriched by"
-    jira_sites ||--o{ jira_issues : hosts
+    jira_sites ||--o{ jira_projects : hosts
+    jira_projects ||--o{ jira_issues : "project_jira_id"
+    jira_issues ||--o{ jira_issue_comments : has
+    jira_issues ||--o{ jira_issue_changes : has
+    jira_issue_changes ||--o{ jira_issue_change_items : has
+    jira_issues ||--o{ jira_issue_commits : "linked to"
     stackoverflow_questions ||--o{ stackoverflow_answers : has
 ```
 
@@ -821,151 +826,173 @@ Comments ("notes") on issues and merge requests, including system notes.
 
 ## Jira
 
-Jira is a standalone source. A lab may mine several Jira sites, so every table
-is scoped by `site_id`. Jira's own IDs are numeric strings, stored as `text` in
+Migration: `00006_jira.sql`. Jira is a standalone source, mined from Jira
+Cloud's REST API (v3). A lab may mine several sites, so every table is scoped
+by `site_id`. Jira's own IDs are numeric strings, stored as `text` in
 `jira_id`. People are referenced by `*_account_id`.
 
-Jira's rich text (Atlassian Document Format) is stored twice: as `*_adf`
-(`jsonb`, lossless) and as `*_text` (plain text, for analysis).
+- **Rich text** (Atlassian Document Format) is stored twice: as `*_adf`
+  (`jsonb`, lossless) and as `*_text` (plain text, for analysis: text,
+  mentions, emoji and links, one line per block, tab-separated table cells).
+- **`raw_payload`** is the object as Jira returned it. For issues it holds
+  every field, custom fields included (story points, …), minus the comments
+  and worklogs, which have their own tables.
+- **Mutable rows** with a Jira update time (issues, comments, worklogs) follow
+  the usual `jira_updated_at` guard. Projects, sprints and users have none, so
+  the latest snapshot wins. Links, an issue's sprints and (with `commits`)
+  an issue's commits are replaced with the set its latest snapshot lists:
+  they are only written or removed while that snapshot's `jira_updated_at`
+  is the stored one, so an older snapshot can't restore a removed one.
 
-### `jira_sites` 📝
+### `jira_sites` ✅
 
 | Column | Type | Description |
 |---|---|---|
 | `id` | `bigserial` | Primary key |
-| `base_url` | `text` | e.g. `https://your-org.atlassian.net`; unique |
-| `created_at` | `timestamptz` | When the site was first mined in Raise |
+| `base_url` | `text` | `https://<host>`, lower-case, without a path; unique |
+| `created_at` | `timestamptz` | When a collection first named the site |
 
-### `jira_projects` 📝
+### `jira_projects` ✅
 
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `key` | `text` | e.g. `PROJ` |
-| `name`, `description` | `text` | |
-| `project_type` | `text` | `software`, `business`, `service_desk` |
-| `is_team_managed` | `boolean` | Team-managed ("simplified") vs company-managed |
-| `lead_account_id` | `text` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `jira_id` | | | Primary key |
+| `key` | `text` | | e.g. `PROJ` |
+| `name` | `text` | | |
+| `description` | `text` | ✓ | Plain text (projects don't use ADF) |
+| `project_type` | `text` | ✓ | `software`, `business`, `service_desk` |
+| `is_team_managed` | `boolean` | | Team-managed ("simplified") vs company-managed |
+| `lead_account_id` | `text` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
-### `jira_issues` 📝
+### `jira_issues` ✅
 
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `key` | `text` | e.g. `PROJ-123`; unique per site |
-| `project_jira_id` | `text` | |
-| `issue_type_name` | `text` | e.g. `Bug`, `Story`, `Epic` |
-| `is_subtask` | `boolean` | |
-| `parent_jira_id` | `text` | Parent issue for sub-tasks and epic children |
-| `summary` | `text` | |
-| `description_adf`, `description_text` | `jsonb`, `text` | |
-| `status_name`, `status_category` | `text` | Category: `new`, `indeterminate`, `done` |
-| `priority_name`, `resolution_name` | `text` | |
-| `creator_account_id`, `reporter_account_id`, `assignee_account_id` | `text` | |
-| `label_names`, `component_names`, `fix_version_names` | `text[]` | |
-| `due_date` | `date` | |
-| `original_estimate_seconds`, `remaining_estimate_seconds`, `time_spent_seconds` | `integer` | |
-| `jira_created_at`, `jira_updated_at`, `jira_resolved_at` | `timestamptz` | |
-| `raw_payload` | `jsonb` | Includes custom fields (story points, checklists, …) |
-| `first_mined_at`, `last_mined_at` | `timestamptz` | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `jira_id` | | | Primary key |
+| `key` | `text` | | e.g. `PROJ-123`. Indexed but not unique: a moved issue changes key, and a stale row may still hold the old one |
+| `project_jira_id` | `text` | | |
+| `issue_type_name` | `text` | | e.g. `Bug`, `Story`, `Epic` |
+| `is_subtask` | `boolean` | | |
+| `parent_jira_id` | `text` | ✓ | Parent issue of sub-tasks and epic children |
+| `summary` | `text` | | |
+| `description_adf`, `description_text` | `jsonb`, `text` | ✓ | |
+| `status_name` | `text` | | |
+| `status_category` | `text` | ✓ | `new`, `indeterminate`, `done` |
+| `priority_name`, `resolution_name` | `text` | ✓ | |
+| `creator_account_id`, `reporter_account_id`, `assignee_account_id` | `text` | ✓ | |
+| `label_names`, `component_names`, `fix_version_names` | `text[]` | | |
+| `due_date` | `date` | ✓ | |
+| `original_estimate_seconds`, `remaining_estimate_seconds`, `time_spent_seconds` | `bigint` | ✓ | |
+| `comment_count`, `vote_count`, `watch_count` | `integer` | | As Jira reports them |
+| `jira_created_at`, `jira_updated_at` | `timestamptz` | | |
+| `jira_resolved_at` | `timestamptz` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
-### `jira_issue_comments` 📝
+### `jira_issue_comments` ✅
 
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `issue_jira_id` | `text` | |
-| `author_account_id`, `update_author_account_id` | `text` | |
-| `body_adf`, `body_text` | `jsonb`, `text` | |
-| `jira_created_at`, `jira_updated_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `jira_id` | | | Primary key |
+| `issue_jira_id` | `text` | | |
+| `author_account_id`, `update_author_account_id` | `text` | ✓ | |
+| `body_adf`, `body_text` | `jsonb`, `text` | ✓ | |
+| `jira_created_at`, `jira_updated_at` | `timestamptz` | | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
-### `jira_issue_changes` and `jira_issue_change_items` 📝
+### `jira_issue_changes` and `jira_issue_change_items` ✅
 
 The issue changelog. Each change, made by one author at one time, has one or
-more items, one per field changed. Changes are immutable.
+more items, one per field changed. Changes are immutable (`first_mined_at`
+only).
 
-`jira_issue_changes`:
-
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `issue_jira_id` | `text` | |
-| `author_account_id` | `text` | |
-| `jira_created_at` | `timestamptz` | |
-| `first_mined_at` | `timestamptz` | |
+`jira_issue_changes`: (`site_id`, `jira_id`) as the primary key,
+`issue_jira_id`, `author_account_id` (nullable: automation),
+`jira_created_at`, `first_mined_at`.
 
 `jira_issue_change_items`:
 
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `change_jira_id`, `position` | | | Primary key; `position` is the item's index in the change |
+| `field_name` | `text` | | e.g. `status`, `assignee`, `Sprint` |
+| `field_id` | `text` | ✓ | e.g. `status`, `customfield_10020` |
+| `field_type` | `text` | ✓ | `jira` or `custom` |
+| `from_value`, `to_value` | `text` | ✓ | Raw values (IDs) |
+| `from_display`, `to_display` | `text` | ✓ | Human-readable values (Jira's `fromString`/`toString`) |
+
+### `jira_issue_links` ✅
+
 | Column | Type | Description |
 |---|---|---|
-| `site_id`, `change_jira_id`, `position` | | Primary key |
-| `field_name` | `text` | e.g. `status`, `assignee`, `Sprint` |
-| `field_type` | `text` | `jira` or `custom` |
-| `from_value`, `to_value` | `text` | Raw values (IDs) |
-| `from_display`, `to_display` | `text` | Human-readable values (Jira's `fromString`/`toString`) |
-
-### `jira_issue_links` 📝
-
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
+| `site_id`, `jira_id` | | Primary key; both linked issues list the link under this ID |
 | `link_type_name` | `text` | e.g. `Blocks`, `Duplicate`, `Relates` |
 | `outward_issue_jira_id` | `text` | The issue that e.g. *blocks* |
 | `inward_issue_jira_id` | `text` | The issue that *is blocked by* |
 | `first_mined_at`, `last_mined_at` | `timestamptz` | |
 
-### `jira_sprints` and `jira_issue_sprints` 📝
+### `jira_sprints` and `jira_issue_sprints` ✅
+
+Sprints are taken from the issues' sprint fields, so only sprints that a mined
+issue is or was in are stored.
 
 `jira_sprints`:
 
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `board_jira_id` | `text` | |
-| `name`, `goal`, `state` | `text` | State: `future`, `active`, `closed` |
-| `jira_starts_at`, `jira_ends_at` | `timestamptz` | Planned dates |
-| `jira_completed_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `jira_id` | | | Primary key |
+| `board_jira_id` | `text` | ✓ | |
+| `name`, `state` | `text` | | State: `future`, `active`, `closed` |
+| `goal` | `text` | ✓ | |
+| `jira_starts_at`, `jira_ends_at` | `timestamptz` | ✓ | Planned dates |
+| `jira_completed_at` | `timestamptz` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
 `jira_issue_sprints`: (`site_id`, `issue_jira_id`, `sprint_jira_id`) as the
 primary key, plus `first_mined_at`.
 
-### `jira_worklogs` 📝
+### `jira_worklogs` ✅
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `jira_id` | | | Primary key |
+| `issue_jira_id` | `text` | | |
+| `author_account_id` | `text` | ✓ | |
+| `time_spent_seconds` | `bigint` | | |
+| `comment_text` | `text` | ✓ | Plain text of the ADF comment |
+| `jira_started_at`, `jira_created_at`, `jira_updated_at` | `timestamptz` | | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
+
+### `jira_issue_commits` ✅
+
+Commits linked to issues through Jira's development panel, mined only with
+`commits: true`. An issue's set is replaced each time it is mined, and
+cleared when its development field shows no commits. This table bridges Jira and git data: join `sha` to
+`commits.sha`, and `repository_url` to `repositories.url` (the
+`issue-commits` dataset computes that `repository_id`, so a repository
+registered after mining still matches).
 
 | Column | Type | Description |
 |---|---|---|
-| `site_id`, `jira_id` | | Primary key |
-| `issue_jira_id` | `text` | |
-| `author_account_id` | `text` | |
-| `time_spent_seconds` | `integer` | |
-| `comment_text` | `text` | |
-| `jira_started_at`, `jira_created_at`, `jira_updated_at` | `timestamptz` | |
-| `first_mined_at`, `last_mined_at` | `timestamptz` | |
-
-### `jira_issue_commits` 📝
-
-Commits linked to issues through Jira's development panel. This table bridges
-Jira and git data.
-
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `issue_jira_id`, `sha` | | Primary key |
-| `repository_url` | `text` | As reported by Jira |
-| `repository_id` | `bigint` | → `repositories.id` when that repository is registered in Raise, else `NULL` |
+| `site_id`, `issue_jira_id`, `sha`, `repository_url` | | Primary key (a commit can be in several repositories, e.g. forks) |
+| `repository_url` | `text` | As Jira reports it, normalised like `repositories.url`: lower-case host, no `.git` or trailing slash |
 | `first_mined_at` | `timestamptz` | |
 
-### `jira_users` 📝
+### `jira_users` ✅
 
-| Column | Type | Description |
-|---|---|---|
-| `site_id`, `account_id` | | Primary key |
-| `display_name`, `email_address` | `text` | The email is often hidden by privacy settings |
-| `account_type` | `text` | `atlassian`, `app`, `customer` |
-| `time_zone` | `text` | |
-| `is_active` | `boolean` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+Users as embedded in the mined data (issues, comments, changelogs, worklogs);
+there are no separate profile requests. Embedded objects don't all carry every
+field, so a known value is never replaced by `NULL`.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `site_id`, `account_id` | | | Primary key |
+| `display_name` | `text` | ✓ | |
+| `email_address` | `text` | ✓ | Usually hidden by privacy settings |
+| `account_type` | `text` | ✓ | `atlassian`, `app`, `customer` |
+| `time_zone` | `text` | ✓ | |
+| `is_active` | `boolean` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
 ---
 
@@ -1132,6 +1159,24 @@ JOIN github_pull_request_reviews r
 WHERE p.repository_id = 1 AND p.is_merged
 GROUP BY p.number, p.github_created_at
 ORDER BY time_to_first_approval DESC;
+```
+
+Median days to resolve each type of Jira issue in a project, and how many
+issues were reopened (moved out of a done status) at least once:
+
+```sql
+SELECT i.issue_type_name,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM i.jira_resolved_at - i.jira_created_at) / 86400)
+           AS median_days_to_resolve,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM jira_issue_changes c
+           JOIN jira_issue_change_items ci ON ci.site_id = c.site_id AND ci.change_jira_id = c.jira_id
+           WHERE c.site_id = i.site_id AND c.issue_jira_id = i.jira_id
+             AND ci.field_name = 'status' AND ci.from_display IN ('Done', 'Closed', 'Resolved'))) AS reopened
+FROM jira_issues i
+JOIN jira_projects p ON p.site_id = i.site_id AND p.jira_id = i.project_jira_id
+WHERE p.key = 'PROJ'
+GROUP BY i.issue_type_name;
 ```
 
 Collection progress:

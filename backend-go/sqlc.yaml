@@ -59,3 +59,14 @@ sql:
         out: internal/platform/github/sqlc
         rename:
           homepage_url: HomepageURL
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/platform/jira/query.sql
+    gen:
+      go:
+        <<: *go_defaults
+        out: internal/platform/jira/sqlc
+        rename:
+          base_url: BaseURL
+          repository_url: RepositoryURL
+          repository_urls: RepositoryURLs

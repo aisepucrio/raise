@@ -43,6 +43,20 @@ ORDER BY CASE WHEN q.credential_id IS NULL OR q.resets_at <= now() THEN 21474836
          random()
 LIMIT 1;
 
+-- name: ListActiveCredentialIDs :many
+SELECT id FROM credentials
+WHERE platform = $1 AND status = 'active' AND deleted_at IS NULL
+ORDER BY id;
+
+-- name: GetActiveCredential :one
+SELECT * FROM credentials
+WHERE id = $1 AND platform = $2 AND status = 'active' AND deleted_at IS NULL;
+
+-- name: ExhaustedUntil :one
+-- When the credential's quota in scope resets, if it is exhausted now.
+SELECT resets_at FROM credential_quotas
+WHERE credential_id = $1 AND scope = $2 AND requests_remaining <= 0 AND resets_at > now();
+
 -- name: ConsumeQuota :exec
 -- Optimistic local decrement; the next API response overwrites it with the real value.
 UPDATE credential_quotas SET requests_remaining = requests_remaining - 1

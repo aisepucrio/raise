@@ -81,7 +81,7 @@ backend-go/
 │       ├── git/                 base platform: repositories + local commit mining
 │       ├── github/              forge: implements git.Enricher (reference implementation)
 │       ├── gitlab/              forge: credential test + remote matching (jobs TODO)
-│       ├── jira/                source: credential test (jobs TODO)
+│       ├── jira/                source: issues of Jira Cloud projects (§4.4)
 │       └── stackoverflow/       source: credential test (jobs TODO)
 ├── sqlc.yaml                    one entry per package: <pkg>/query.sql → <pkg>/sqlc/
 ├── .golangci.yml                depguard rules enforcing §3
@@ -197,7 +197,7 @@ Capabilities are optional interfaces, checked with type assertions:
 | git | ✓ | | ✓ | | ✓ | ✓ | ✓ |
 | github | ✓ | ✓ | | ✓ | ✓ | ✓ | |
 | gitlab | ✓ | ✓ | | ✓ | | | |
-| jira | ✓ | ✓ | ✓ | | | | |
+| jira | ✓ | ✓ | ✓ | | ✓ | ✓ | |
 | stackoverflow | ✓ | ✓ | ✓ | | | | |
 
 ### 4.2 Package shape
@@ -229,6 +229,81 @@ reference implementation:
    `make generate`.
 3. Construct it in `app/registry.go`.
 4. Add its import rules to `.golangci.yml`.
+
+### 4.4 Jira
+
+Jira is a standalone source: a collection names a Jira Cloud site and project
+keys (`CollectParams` in `platform/jira/platform.go`), and mines their issues
+with comments, changelogs, worklogs, links, sprints and, on request
+(`commits: true`), the commits linked through the development panel. Columns
+are in [database.md](database.md#jira).
+
+```
+POST /api/collections {platform:"jira", parameters:{site, projects, issue_types?, created_since?,
+                                                    created_until?, since?, commits?}}
+ └─ jira.plan_project × project     pins a credential; project row, custom field IDs, oldest issue in scope
+     └─ jira.list_issues × year      POST /search/jql: 1,000 IDs per page, chained by page token
+         ├─ jira.fetch_issues × N    POST /issue/bulkfetch: 100 issues with all fields
+         │   ├─ jira.fetch_changelogs       POST /changelog/bulkfetch, chained by page token
+         │   ├─ jira.fetch_issue_page × N   comments/worklogs past the first page, all pages at once
+         │   └─ jira.fetch_issue_commits    dev-status summary, then detail per integration
+         └─ jira.list_issues{next page token}
+```
+
+- **Search is cursor-based.** Jira removed offset search (`/search`); the
+  enhanced search pages with tokens, like GitHub's cursors, so listing is
+  sequential and fetching parallel (§5.3). `plan_project` splits the creation
+  range into one listing chain per year, which lists long histories in
+  parallel and keeps chains short (page tokens expire after 7 days). The last
+  window is open, so issues created after planning are listed too.
+- **JQL dates are in the account's time zone**, which we don't know. Listings
+  ask for a day more on each side (`jqlSlack`) and filter by the exact bounds
+  themselves (`pageInWindow`).
+- **Custom fields differ per site.** `plan_project` reads `/field` once and
+  passes the sprint and development field IDs down in the job args.
+- **Nested data.** A bulk fetch with all fields includes the first page of
+  comments and worklogs with their totals, so `fetch_issues` fans out every
+  remaining page at once. Changelogs aren't in it (`expand=changelog` only
+  returns recent entries), so each batch gets a `fetch_changelogs` job.
+  Users are stored from the objects embedded in the data; there are no
+  profile requests.
+- **Development-panel commits** come from the internal `dev-status` API,
+  which Atlassian doesn't document and changes without notice (GitHub's
+  `applicationType` changed in 2026). The integrations are therefore read
+  from the summary rather than hard-coded. Issues whose development field
+  shows no repository data get no request, and their stored commits are
+  cleared. It costs at least two requests per issue with commits, so it is
+  opt-in.
+- **Snapshots and relationships.** Issues, comments and worklogs are only
+  overwritten by a newer `updated` time. Links and sprint memberships are
+  written, deleted (when the snapshot no longer lists them) and commit sets
+  cleared only while the issue's stored snapshot is the one that lists them,
+  so a late job with an older snapshot can't bring back what a newer one
+  removed (`query.sql`).
+- **No silent gaps.** A 404 from search, bulk fetch, changelogs or `/field`
+  is an error to retry, not an empty page; issues a bulk fetch can't return
+  (`issueErrors`) are stored as a permanent job error after the rest, so the
+  collection ends `partial` and names them. Only per-issue resources (comment
+  and worklog pages, dev-status) skip a 404, since the issue was deleted.
+- **Allowed hosts.** Pooled tokens are sent only to `JIRA_HOSTS`
+  (`*.atlassian.net` by default, so any Jira Cloud site works without
+  setup). Collections, credential tests and every request check it, so a
+  user can't point a collection at a server that would collect the tokens
+  (`AllowedHost` in `client.go`).
+- **One credential per project.** An Atlassian API token belongs to the
+  account and works on every site it can open; the credential's `base_url`
+  is only where it is tested. Accounts can see different projects and
+  issues, so `plan_project` pins the first pooled credential (by ID) that
+  can read the project, and every job below it uses only that one
+  (`Site.CredentialID`, leased with `LeaseID`). If none can read it, the
+  project fails permanently; if one that might is rate limited, the plan
+  snoozes. Jira limits API-token traffic per site and endpoint in per-second
+  bursts, so the quota scope is the site's host: a 429 marks the pinned
+  credential exhausted there until `Retry-After` and its jobs snooze. A
+  pinned credential that becomes invalid cancels the rest of the project's
+  jobs (`partial`); re-running the collection pins another.
+- **Reads** go through the dashboard (§9.1) and the datasets (§9.2); there are
+  no Jira-specific endpoints.
 
 ---
 
@@ -548,6 +623,11 @@ Credentials are a **lab-wide pool** managed by admins: they are not per-user.
     (`lease.Report`).
   - On a 401 the client calls `lease.Invalidate`, which takes the credential
     out of rotation, and retries with the next one (up to 3).
+  - `Candidates` and `LeaseID(platform, scope, id)` lease one specific
+    credential instead, for platforms whose accounts see different data
+    (Jira, §4.4). `LeaseID` returns a `RateLimitedError` while that
+    credential is exhausted in scope, and `ErrNoCredential` once it is
+    invalid or deleted.
   - When every credential is exhausted, `Lease` returns a `RateLimitedError`
     carrying the earliest reset time, and the job snoozes until then. When
     there are no credentials at all, it returns `ErrNoCredential`, and the job
@@ -645,8 +725,8 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | credentials | `GET/POST /api/credentials`, `POST /api/credentials/{id}/test`, `DELETE /api/credentials/{id}` |
 | collections | `POST/GET /api/collections`, `GET /api/collections/{id}`, `GET /api/collections/{id}/errors`, `POST /api/collections/{id}/cancel` |
 | git | `POST /api/repositories`, `GET/DELETE /api/repositories/{id}`, `GET /api/repositories/{id}/commits/{sha}`, `GET /api/repositories/{id}/data`, `DELETE /api/repositories/{id}/data/{platform}/{key}` (§5.4) |
-| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github` |
-| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github` |
+| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira` |
+| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira` |
 | github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}` |
 | health | `GET /healthz` |
 
@@ -686,8 +766,8 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
 | Output | `entity`, `entities`, `cards`, `last_mined_at` | `entity`, `interval`, `buckets`, `graphs` | `entity`, `first_at`, `last_at` |
 
 - **Entity.** The thing a dashboard can be scoped to, by its ID as a string:
-  a repository for git and GitHub, later a Jira project or a Stack Overflow
-  tag. Unscoped, the dashboard covers all of the platform's data and lists the
+  a repository for git and GitHub, a project for Jira (`<site_id>:<jira_id>`),
+  later a Stack Overflow tag. Unscoped, the dashboard covers all of the platform's data and lists the
   entities (`{id, name}`) for a selector. An unknown entity is a 404, a
   malformed one a 422.
 - **Window.** `since` is inclusive and `until` exclusive (RFC 3339). Each
@@ -718,6 +798,7 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
 |---|---|---|---|
 | git | commits' `authored_at` | repositories (unscoped), commits, authors (distinct lower-cased emails), lines added and deleted, first and last `authored_at`, branches, tags | activity (commits, active authors), total commits (cumulative), churn (lines added, deleted) |
 | github | `github_created_at`; `authored_at` for contributors. The date range covers issues (pull requests included) and releases | repositories (unscoped), issues, open issues, pull requests, open and merged pull requests, releases, contributors (as `contributor_count`, §5.3), stars, forks, watchers (snapshots, summed when unscoped) | activity (issues opened and closed, pull requests opened and merged, releases), totals (issues, pull requests; cumulative) |
+| jira | issues' `jira_created_at`; comments' own `jira_created_at` | projects (unscoped), issues, open issues (not in a done status now), resolved issues, comments, reporters, time spent (hours) | activity (issues created and resolved, comments), totals (issues created and resolved; cumulative) |
 
 Commits shared between repositories (forks) count once in unscoped totals.
 "Open" counts are items created in the window that are open now.
@@ -741,7 +822,9 @@ the SQL and serves them. `GET /api/platforms` lists each platform's
   ordered list of `Column`s (name, type, SQL expression), a `Key` that
   identifies a row and an optional `TimeColumn`. Column names are the table's
   column names, as everywhere in the API. A few columns are computed
-  (`is_merge`, `kind`, `pull_request_numbers`) and documented as such.
+  (`is_merge`, `kind`, `pull_request_numbers`, Jira's `repository_id`) or
+  joined from a parent row (Jira's `project_jira_id` on comments, changelogs,
+  worklogs and commits) and documented as such.
   `raw_payload` is never included. `Dataset.Validate` checks a definition at
   registration, and each platform's tests run it.
 - **Filters are derived from the column types**, so every column is
@@ -877,22 +960,36 @@ collection and one 1,118-commit spf13/cobra collection):
   adoptium/temurin21-binaries (238 releases, 52,710 assets): every release's
   stored assets matched its count on GitHub, and a re-run converged to the same
   rows.
+- Jira (§4.4): collection jobs, dashboard and datasets. Verified against
+  Postgres with a simulated Jira Cloud site (250 issues over two years, so
+  three listing windows; paged search, comments, worklogs and changelogs; a
+  429; development-panel commits) through the real job flow: every row
+  matched, a re-run converged to the same rows, an incremental (`since`) run
+  re-mined only the updated issues, an unknown project failed permanently,
+  and every dataset, export and dashboard endpoint answered. Also run through
+  the real credential pool: a project was pinned to the one credential that
+  could read it, and its other credential sent nothing; removed links,
+  sprint memberships and commits were deleted and older snapshots didn't
+  restore them; an `issueErrors` issue made the collection `partial`; a
+  site outside `JIRA_HOSTS` was rejected without a request. **Not yet run
+  against a live Jira Cloud site.**
 
 TODO, in rough priority order:
 
-- Jira and Stack Overflow collection jobs: port from the Python miners using the
-  plan → page pattern. Jira can split large ranges with `jobkit.SplitWindows`.
+- Run a Jira collection against a live Jira Cloud site, and record the
+  result above. The request shapes follow Atlassian's v3 OpenAPI spec; the
+  `dev-status` responses are undocumented.
+- Stack Overflow collection jobs, dashboard and datasets: port from the
+  Python miner using the plan → page pattern.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Dashboards, previews and exports for Jira and Stack Overflow: they
-  implement `Dashboarder` and `DatasetProvider` with their collection jobs
-  (git and GitHub are done, §9.1 and §9.2).
+- Removing Jira data (a project or a site), like §5.4 does for repositories.
 - Frontend: the GitHub screens, login, user management, credential
   management, password change and the collections (Jobs) screen use this API,
   served from one origin (Vite's dev proxy, or nginx). Still to do there: the
-  Jira and Stack Overflow screens, built on the generic modules once their
-  jobs exist (frontend/ARCHITECTURE.md §9). An API-key screen and detail
-  views are not planned.
+  Jira screens on the generic modules, then Stack Overflow's once its jobs
+  exist (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are
+  not planned.
 
 ---
 
@@ -912,4 +1009,5 @@ TODO, in rough priority order:
 | Previews and exports from column definitions, outside sqlc | every table gets filters, search, sorting and CSV/JSON export without per-table handlers; the API stays consistent across platforms, and filters can't be expressed as static sqlc queries |
 | Local accounts, scs sessions + API keys, no JWT | lab-hosted instance with a same-origin SPA; instant revocation; scripts get API keys |
 | Lab-wide credential pool | data is shared across the lab; admins manage quota centrally |
+| Jira credentials used on any allowed site, one pinned per project, quota scoped by site | Atlassian API tokens belong to the account and Jira limits traffic per site; accounts see different projects, so mixing them within a collection could silently miss data; the host allowlist keeps pooled tokens away from servers a user names |
 | Sharded progress counters + periodic reconcile | no hot-row contention; no race on "last job finished" |

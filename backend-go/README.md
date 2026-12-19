@@ -337,6 +337,13 @@ re-test one later, use `POST /api/credentials/{id}/test`.
 Adding several tokens per platform increases throughput: jobs spread their
 requests across tokens based on remaining quota.
 
+A Jira credential is an Atlassian account's email and API token. The token
+works on every Jira Cloud site that account can open, so it is used for all
+sites allowed by `JIRA_HOSTS` (every Jira Cloud site by default; tokens are
+never sent elsewhere); its `base_url` is only the site it is tested on.
+Accounts can see different projects, so each project of a collection is
+mined with one credential: the first, by ID, that can read it.
+
 ### Mining repositories
 
 ```sh
@@ -436,6 +443,36 @@ curl -b cookies http://localhost:8000/api/collections/1/errors
 others were retried, so even a `completed` collection can list errors. The log
 is kept after the job queue deletes its jobs.
 
+### Mining Jira
+
+```sh
+curl -b cookies -H 'Content-Type: application/json' -d '{
+  "platform": "jira",
+  "parameters": {
+    "site": "https://your-org.atlassian.net",
+    "projects": ["PROJ", "OPS"],
+    "issue_types": ["Bug"],
+    "created_since": "2024-01-01T00:00:00Z",
+    "commits": true
+  }
+}' http://localhost:8000/api/collections
+```
+
+This mines the projects' issues (only `Bug`s created since 2024 here) with
+their comments, changelogs, worklogs, links and sprints. Only Jira Cloud
+sites are supported.
+
+- `site` and `projects` (keys, up to 100) are required. Every other
+  parameter is optional.
+- `created_since` / `created_until` restrict the issues to a creation period
+  (until is exclusive); `since` mines only the issues updated since then, for
+  incremental runs. Jira's search can lag recent edits by a little, so let
+  `since` overlap the previous run.
+- `commits: true` also mines the commits linked to each issue through the
+  development panel (`jira_issue_commits`). It costs one or more requests per
+  issue that has any, and uses an API Atlassian doesn't document, so it is
+  off by default.
+
 ### Managing repositories (admin)
 
 ```sh
@@ -490,7 +527,7 @@ with its nested data:
 ### Dashboards
 
 Every platform with a dashboard (`has_dashboard` in `GET /api/platforms`;
-today `git` and `github`) serves it in the same format:
+today `git`, `github` and `jira`) serves it in the same format:
 
 ```sh
 curl -b cookies 'http://localhost:8000/api/github/dashboard?entity=1&since=2024-01-01T00:00:00Z'
@@ -511,7 +548,8 @@ curl -b cookies 'http://localhost:8000/api/github/dashboard/date-range?entity=1'
 # {"platform": "github", "entity": {…}, "first_at": "2013-09-03T17:40:26Z", "last_at": "2026-07-10T21:43:07Z"}
 ```
 
-- `entity` scopes the dashboard (a repository ID for git and GitHub). Without
+- `entity` scopes the dashboard (a repository ID for git and GitHub, a
+  project as `<site_id>:<jira_id>` for Jira). Without
   it, the dashboard covers all of the platform's data and `entities` lists
   what it can be scoped to.
 - `since` (inclusive) and `until` (exclusive) are RFC 3339 times. Cards with
@@ -543,6 +581,7 @@ page at a time and exported in full, with the same filters:
 |---|---|
 | `git` | `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs` |
 | `github` | `repositories`, `issues`, `pull-requests`, `issue-comments`, `issue-events`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `commits`, `releases`, `release-assets`, `users` |
+| `jira` | `sites`, `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users` |
 
 ```sh
 # Open bug issues of repository 1 created in 2024, most commented first
@@ -553,6 +592,9 @@ curl -b cookies -OJ 'http://localhost:8000/api/github/export/issues?format=csv&r
 
 # Large commits mentioning "fix"
 curl -b cookies 'http://localhost:8000/api/git/preview/commits?repository_id=1&search=fix&lines_added_min=100&is_merge=false'
+
+# Status changes of one Jira project's issues
+curl -b cookies 'http://localhost:8000/api/jira/preview/changelog?site_id=1&project_jira_id=10000&field_name=status'
 ```
 
 Parameters:
@@ -615,14 +657,17 @@ more than once.
   with comments, timeline events, PR commits, reviews and review comments, and
   commit enrichment (logins, signatures, introducing pull requests),
   releases with their assets, and the profiles of the accounts involved.
-- **Dashboards:** cards and time-series graphs for git and GitHub, in a
+- **Jira** (Cloud REST API): issues of projects with comments, changelogs,
+  worklogs, links, sprints and, on request, development-panel commits.
+  Tested against a simulated site so far, not yet a live one.
+- **Dashboards:** cards and time-series graphs for git, GitHub and Jira, in a
   format shared by all platforms.
-- **Previews and exports:** every git and GitHub table, with filters, search
-  and sorting, as JSON pages or CSV, JSON and JSON Lines downloads.
+- **Previews and exports:** every git, GitHub and Jira table, with filters,
+  search and sorting, as JSON pages or CSV, JSON and JSON Lines downloads.
 - **All platforms:** credential testing.
 
-Jira, Stack Overflow and GitLab mining are still to be built; starting those
-collections returns `501 Not Implemented`. The roadmap is in architecture.md
+Stack Overflow and GitLab mining are still to be built; requesting them
+returns `501 Not Implemented`. The roadmap is in architecture.md
 §12.
 
 ---
@@ -646,5 +691,7 @@ collections returns `501 Not Implemented`. The roadmap is in architecture.md
 | `GITHUB_HOSTS` | `github.com` | api, worker | Hosts treated as GitHub when registering repositories |
 | `GITHUB_CONCURRENCY` | `20` | worker | Parallel GitHub jobs per worker process. GitHub limits GraphQL CPU time per account (architecture.md §5.3), so with a single token, values above about 10 mostly cause snoozes. |
 | `GITLAB_HOSTS` | `gitlab.com` | api, worker | Hosts treated as GitLab when registering repositories |
+| `JIRA_HOSTS` | `*.atlassian.net` | api, worker | Hosts Jira collections may target and pooled Jira tokens are sent to: comma-separated exact hosts or `*.suffix` patterns |
+| `JIRA_CONCURRENCY` | `10` | worker | Parallel Jira jobs per worker process. Jira limits each site's API-token traffic to bursts of requests per second per endpoint; rate-limited jobs snooze |
 | `ADMIN_USERNAME` | (empty) | api | First admin, created on startup only while the database has no users. Set together with `ADMIN_PASSWORD` or not at all |
 | `ADMIN_PASSWORD` | (empty) | api | That admin's password, at least 12 characters. Ignored once any user exists; change it in the web interface |

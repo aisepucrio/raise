@@ -159,7 +159,7 @@ export const sourceEntityLabels: Record<
 // They have no modules in registry.ts; their screens show a notice until
 // their collection jobs are ported (backend-go architecture.md §12).
 export const unavailableSourceReasons: Partial<Record<SourceId, string>> = {
-  jira: "Jira mining isn't available in the new backend yet.",
+  jira: "The Jira screens aren't built yet. Jira can be mined through the API (see the backend README).",
   stackoverflow:
     "Stack Overflow mining isn't available in the new backend yet.",
 };

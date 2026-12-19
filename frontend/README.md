@@ -7,8 +7,9 @@ Stack Overflow.
 
 It uses the Go backend in [`backend-go/`](../backend-go/): users log in with
 a session cookie, and the GitHub screens read the `git` and `github`
-platforms. Jira and Stack Overflow are shown as unavailable until their mining
-is ported. See [ARCHITECTURE.md](ARCHITECTURE.md) for the code organisation,
+platforms. Jira and Stack Overflow are shown as unavailable: Jira's screens
+aren't built yet (the backend can already mine it), and Stack Overflow's
+mining isn't ported. See [ARCHITECTURE.md](ARCHITECTURE.md) for the code organisation,
 API contracts, known gaps, and remaining migration work.
 
 ## Requirements

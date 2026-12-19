@@ -98,8 +98,9 @@ browser only ever talks to `:5173`.
 The API runs at <http://localhost:8000>, with interactive docs at
 <http://localhost:8000/api/docs>.
 
-> **Note:** the web interface covers git and GitHub. Jira and Stack Overflow
-> are shown as unavailable until their mining is ported to the Go backend
+> **Note:** the web interface covers git and GitHub. Jira can be mined through
+> the API ([backend-go/README.md](backend-go/README.md#mining-jira)), but its
+> screens aren't built yet. Stack Overflow isn't ported to the Go backend yet
 > ([backend-go/architecture.md](backend-go/architecture.md) §12).
 
 ---

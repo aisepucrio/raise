@@ -45,6 +45,35 @@ func (p *Pool) Lease(ctx context.Context, pid platform.ID, scope string) (platfo
 	return &lease{q: p.q, cred: cred}, nil
 }
 
+func (p *Pool) Candidates(ctx context.Context, pid platform.ID) ([]int64, error) {
+	return p.q.ListActiveCredentialIDs(ctx, string(pid))
+}
+
+func (p *Pool) LeaseID(ctx context.Context, pid platform.ID, scope string, id int64) (platform.Lease, error) {
+	row, err := p.q.GetActiveCredential(ctx, sqlc.GetActiveCredentialParams{ID: id, Platform: string(pid)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: credential %d of platform %s is invalid or deleted", jobkit.ErrNoCredential, id, pid)
+	}
+	if err != nil {
+		return nil, err
+	}
+	reset, err := p.q.ExhaustedUntil(ctx, sqlc.ExhaustedUntilParams{CredentialID: id, Scope: scope})
+	switch {
+	case err == nil:
+		return nil, &jobkit.RateLimitedError{Platform: string(pid), ResetAt: reset}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	if err := p.q.ConsumeQuota(ctx, sqlc.ConsumeQuotaParams{CredentialID: id, Scope: scope}); err != nil {
+		return nil, err
+	}
+	cred, err := decrypt(p.keys, row)
+	if err != nil {
+		return nil, err
+	}
+	return &lease{q: p.q, cred: cred}, nil
+}
+
 // unavailable explains why no credential could be leased: either all are
 // exhausted until a known reset time, or there are none at all.
 func (p *Pool) unavailable(ctx context.Context, pid platform.ID, scope string) error {

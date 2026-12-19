@@ -1,13 +1,17 @@
-// Package jira is a standalone source: it mines issues of Jira Cloud
-// projects. Credential testing is implemented; collection jobs are not yet.
+// Package jira is a standalone source: it mines the issues of Jira Cloud
+// projects, with their comments, changelogs, worklogs, links, sprints and
+// development-panel commits, through the REST API (v3).
 package jira
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
@@ -16,12 +20,23 @@ import (
 	"raise/internal/apperr"
 	"raise/internal/jobkit"
 	"raise/internal/platform"
+	"raise/internal/platform/jira/sqlc"
 )
 
 const ID platform.ID = "jira"
 
+type Config struct {
+	Concurrency int
+	// Hosts are the hosts collections may target and pooled credentials
+	// are sent to: exact hosts or "*.suffix" patterns (see AllowedHost).
+	Hosts []string
+}
+
 type Platform struct {
-	deps platform.Deps
+	cfg    Config
+	deps   platform.Deps
+	q      *sqlc.Queries
+	client *Client
 }
 
 var (
@@ -29,64 +44,121 @@ var (
 	_ platform.Source       = (*Platform)(nil)
 )
 
-func New(deps platform.Deps) *Platform { return &Platform{deps: deps} }
+func New(deps platform.Deps, cfg Config) *Platform {
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 10
+	}
+	if len(cfg.Hosts) == 0 {
+		cfg.Hosts = DefaultHosts
+	}
+	return &Platform{cfg: cfg, deps: deps, q: sqlc.New(deps.DB), client: NewClient(deps.HTTP, deps.Credentials, cfg.Hosts)}
+}
 
 func (p *Platform) ID() platform.ID { return ID }
 
 func (p *Platform) Queues() map[string]river.QueueConfig {
-	return map[string]river.QueueConfig{"jira": {MaxWorkers: 10}}
+	return map[string]river.QueueConfig{queue: {MaxWorkers: p.cfg.Concurrency}}
 }
 
-func (p *Platform) RegisterWorkers(*river.Workers) {}
-func (p *Platform) RegisterRoutes(huma.API)        {}
-
-func (p *Platform) CredentialKinds() []platform.CredentialKind {
-	return []platform.CredentialKind{{
-		Name:        "api_token",
-		Description: "Atlassian account email plus an API token (id.atlassian.com → Security → API tokens).",
-		Fields: []platform.Field{
-			{Name: "base_url", Label: "Site URL, e.g. https://your-org.atlassian.net"},
-			{Name: "email", Label: "Account email"},
-			{Name: "token", Label: "API token", Secret: true},
-		},
-	}}
+func (p *Platform) RegisterWorkers(w *river.Workers) {
+	river.AddWorker(w, &planProjectWorker{p: p})
+	river.AddWorker(w, &listIssuesWorker{p: p})
+	river.AddWorker(w, &fetchIssuesWorker{p: p})
+	river.AddWorker(w, &fetchChangelogsWorker{p: p})
+	river.AddWorker(w, &fetchIssuePageWorker{p: p})
+	river.AddWorker(w, &fetchIssueCommitsWorker{p: p})
 }
 
-func (p *Platform) TestCredential(ctx context.Context, c platform.Credential) (platform.TestResult, error) {
-	base := strings.TrimRight(c.Field("base_url"), "/")
-	if !strings.HasPrefix(base, "https://") {
-		return platform.TestResult{OK: false, Reason: "base_url must start with https://"}, nil
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/rest/api/3/myself", nil)
+// RegisterRoutes adds nothing: Jira's data is read through the dashboard and
+// the datasets, which app registers.
+func (p *Platform) RegisterRoutes(huma.API) {}
+
+// CollectParams are the params of a Jira collection: issues of one or more
+// projects of one site.
+type CollectParams struct {
+	Site       string   `json:"site" doc:"Jira Cloud site, e.g. https://your-org.atlassian.net"`
+	Projects   []string `json:"projects" doc:"Project keys, e.g. [\"PROJ\"]"`
+	IssueTypes []string `json:"issue_types,omitempty" doc:"Only issues of these types, e.g. [\"Bug\"]; all types when empty"`
+	// The creation window, as for GitHub: created_since inclusive,
+	// created_until exclusive.
+	CreatedSince *time.Time `json:"created_since,omitempty"`
+	CreatedUntil *time.Time `json:"created_until,omitempty"`
+	// Since mines only the issues updated since then (an incremental run).
+	Since *time.Time `json:"since,omitempty"`
+	// Commits also mines the commits linked to each issue through the
+	// development panel, which costs one or more requests per issue that
+	// has any.
+	Commits bool `json:"commits,omitempty"`
+}
+
+// maxCollectionProjects bounds a collection, whose root jobs are all
+// enqueued in the request's transaction.
+const maxCollectionProjects = 100
+
+var projectKeyRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+func (p *Platform) StartCollection(ctx context.Context, tx pgx.Tx, enq jobkit.Enqueuer, raw json.RawMessage) error {
+	params, err := parseParams(raw, p.cfg.Hosts)
 	if err != nil {
-		return platform.TestResult{}, err
+		return fmt.Errorf("%w: %v", apperr.ErrInvalid, err)
 	}
-	req.SetBasicAuth(c.Field("email"), c.Field("token"))
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.deps.HTTP.Do(req)
+	siteID, err := p.q.WithTx(tx).UpsertSite(ctx, params.Site)
 	if err != nil {
-		return platform.TestResult{}, err
+		return err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return platform.TestResult{OK: false, Reason: "email/token rejected by " + base}, nil
-	case http.StatusNotFound:
-		return platform.TestResult{OK: false, Reason: "no Jira site at " + base}, nil
-	default:
-		return platform.TestResult{}, fmt.Errorf("unexpected response from Jira: %s", resp.Status)
+	jobs := make([]river.InsertManyParams, len(params.Projects))
+	for i, key := range params.Projects {
+		jobs[i] = jobkit.Job(PlanProjectArgs{
+			Site: Site{SiteID: siteID, SiteURL: params.Site}, Project: key, IssueTypes: params.IssueTypes,
+			CreatedSince: params.CreatedSince, CreatedUntil: params.CreatedUntil, Since: params.Since,
+			Commits: params.Commits,
+		})
 	}
-	var me struct {
-		DisplayName  string `json:"displayName"`
-		EmailAddress string `json:"emailAddress"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&me); err != nil {
-		return platform.TestResult{}, err
-	}
-	return platform.TestResult{OK: true, Identity: me.DisplayName}, nil
+	_, err = enq.Enqueue(ctx, tx, jobs...)
+	return err
 }
 
-func (p *Platform) StartCollection(context.Context, pgx.Tx, jobkit.Enqueuer, json.RawMessage) error {
-	return fmt.Errorf("%w: jira collections", apperr.ErrNotImplemented)
+// parseParams validates and normalises a collection's params: the site URL,
+// which must be on one of hosts, and upper-case project keys without
+// duplicates.
+func parseParams(raw json.RawMessage, hosts []string) (CollectParams, error) {
+	var params CollectParams
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&params); err != nil {
+		return params, err
+	}
+	site, err := NormalizeSite(params.Site)
+	if err != nil {
+		return params, err
+	}
+	params.Site = site
+	if host := strings.TrimPrefix(site, "https://"); !AllowedHost(host, hosts) {
+		return params, fmt.Errorf("%s is not an allowed Jira host (JIRA_HOSTS)", host)
+	}
+	if len(params.Projects) == 0 {
+		return params, fmt.Errorf("projects is required")
+	}
+	if len(params.Projects) > maxCollectionProjects {
+		return params, fmt.Errorf("%d projects, more than %d per collection", len(params.Projects), maxCollectionProjects)
+	}
+	var keys []string
+	for _, k := range params.Projects {
+		if !projectKeyRE.MatchString(k) {
+			return params, fmt.Errorf("%q is not a project key", k)
+		}
+		if k = strings.ToUpper(k); !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	params.Projects = keys
+	for _, t := range params.IssueTypes {
+		if strings.TrimSpace(t) == "" {
+			return params, fmt.Errorf("issue_types must not contain empty names")
+		}
+	}
+	if params.CreatedSince != nil && params.CreatedUntil != nil && !params.CreatedSince.Before(*params.CreatedUntil) {
+		return params, fmt.Errorf("created_since must be before created_until")
+	}
+	return params, nil
 }

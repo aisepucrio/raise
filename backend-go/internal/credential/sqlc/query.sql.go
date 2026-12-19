@@ -27,6 +27,57 @@ func (q *Queries) ConsumeQuota(ctx context.Context, arg ConsumeQuotaParams) erro
 	return err
 }
 
+const exhaustedUntil = `-- name: ExhaustedUntil :one
+SELECT resets_at FROM credential_quotas
+WHERE credential_id = $1 AND scope = $2 AND requests_remaining <= 0 AND resets_at > now()
+`
+
+type ExhaustedUntilParams struct {
+	CredentialID int64  `json:"credential_id"`
+	Scope        string `json:"scope"`
+}
+
+// When the credential's quota in scope resets, if it is exhausted now.
+func (q *Queries) ExhaustedUntil(ctx context.Context, arg ExhaustedUntilParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, exhaustedUntil, arg.CredentialID, arg.Scope)
+	var resets_at time.Time
+	err := row.Scan(&resets_at)
+	return resets_at, err
+}
+
+const getActiveCredential = `-- name: GetActiveCredential :one
+SELECT id, platform, kind, label, public_fields, secret_hints, secret_ciphertext, secret_nonce, encryption_key_version, status, last_tested_at, last_test_result, created_by, created_at, deleted_at FROM credentials
+WHERE id = $1 AND platform = $2 AND status = 'active' AND deleted_at IS NULL
+`
+
+type GetActiveCredentialParams struct {
+	ID       int64  `json:"id"`
+	Platform string `json:"platform"`
+}
+
+func (q *Queries) GetActiveCredential(ctx context.Context, arg GetActiveCredentialParams) (Credential, error) {
+	row := q.db.QueryRow(ctx, getActiveCredential, arg.ID, arg.Platform)
+	var i Credential
+	err := row.Scan(
+		&i.ID,
+		&i.Platform,
+		&i.Kind,
+		&i.Label,
+		&i.PublicFields,
+		&i.SecretHints,
+		&i.SecretCiphertext,
+		&i.SecretNonce,
+		&i.EncryptionKeyVersion,
+		&i.Status,
+		&i.LastTestedAt,
+		&i.LastTestResult,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getCredential = `-- name: GetCredential :one
 SELECT id, platform, kind, label, public_fields, secret_hints, secret_ciphertext, secret_nonce, encryption_key_version, status, last_tested_at, last_test_result, created_by, created_at, deleted_at FROM credentials WHERE id = $1 AND deleted_at IS NULL
 `
@@ -110,6 +161,32 @@ func (q *Queries) InsertCredential(ctx context.Context, arg InsertCredentialPara
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const listActiveCredentialIDs = `-- name: ListActiveCredentialIDs :many
+SELECT id FROM credentials
+WHERE platform = $1 AND status = 'active' AND deleted_at IS NULL
+ORDER BY id
+`
+
+func (q *Queries) ListActiveCredentialIDs(ctx context.Context, platform string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listActiveCredentialIDs, platform)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listCredentials = `-- name: ListCredentials :many

@@ -50,8 +50,9 @@ When working in `frontend/`, read these first and follow them:
 The frontend talks to `backend-go/` only, through the same origin (the Vite
 dev proxy or nginx). When frontend work touches the API, also read the Go
 backend docs above and check its published OpenAPI contract; distinguish
-implemented behaviour from planned work. Jira and Stack Overflow have no Go
-backend yet, so the frontend shows them as unavailable.
+implemented behaviour from planned work. The frontend shows Jira and Stack
+Overflow as unavailable: Jira's Go backend exists but its screens don't yet,
+and Stack Overflow has no Go backend yet.
 
 ## Keep the docs up to date
 
@@ -78,6 +79,17 @@ code they describe:
 
 If code and docs disagree, either fix the code to match the docs, or update
 the docs and explain why in your summary. Never leave them inconsistent.
+
+How to write them:
+
+- **Never let them go stale.** When a change makes a statement false, fix
+  or delete that statement in the same change. Remove references to things
+  that no longer exist, and move finished TODO items to the status
+  section.
+- **Avoid bloat.** Don't restate what the code already says plainly (field
+  lists, function bodies, every parameter). Write a short summary of the
+  design and why it is that way, then point to the code location
+  (`internal/platform/jira/jobs.go`) so readers can find the detail.
 
 ## Working in backend-go
 

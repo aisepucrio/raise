@@ -48,6 +48,12 @@ func (f *fakeLeaser) Lease(_ context.Context, _ platform.ID, scope string) (plat
 	return l, nil
 }
 
+func (f *fakeLeaser) Candidates(context.Context, platform.ID) ([]int64, error) { return nil, nil }
+
+func (f *fakeLeaser) LeaseID(context.Context, platform.ID, string, int64) (platform.Lease, error) {
+	return nil, errors.New("GitHub doesn't pin credentials")
+}
+
 // graphqlServer answers every request with handler, after checking it is a
 // GraphQL POST.
 func graphqlServer(t *testing.T, handler http.HandlerFunc) *Client {

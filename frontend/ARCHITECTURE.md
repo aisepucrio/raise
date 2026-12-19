@@ -94,7 +94,7 @@ lists no sections.
 | Source | Preview sections (default) |
 |---|---|
 | `github` | Git: `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs`; GitHub: `github-repositories`, `issues`, `issue-comments`, `issue-events`, `pull-requests`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `github-commits`, `releases`, `release-assets`, `users` (`issues`) |
-| `jira` | `users`, `issues`, `comments`, `sprints` (planned; no modules yet) |
+| `jira` | None yet: no modules. The backend serves `sites`, `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits` and `users` |
 | `stackoverflow` | `questions` (planned; no modules yet) |
 
 `sectionPreviewGroupsBySource` gives each section a group heading ("Git",
@@ -415,7 +415,8 @@ Still to do:
 | Area | Notes |
 |---|---|
 | Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Jira and Stack Overflow), drive them from `GET /api/platforms`. |
-| Jira and Stack Overflow | Their Go collection jobs are TODO (backend-go architecture.md §12). Their frontend modules (built for the Django API) were removed; when a platform exists, add its modules to `registry.ts` on the generic dashboard, dataset and collection modules, remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. The old screens remain in git history for reference. |
+| Jira | The Go backend has Jira's collections, dashboard and datasets (backend-go architecture.md §4.4); the screens are next. Add its modules to `registry.ts` on the generic dashboard, dataset and collection modules, remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. The old screens remain in git history for reference. |
+| Stack Overflow | Its Go collection jobs are TODO (backend-go architecture.md §12). Its frontend module (built for the Django API) was removed; once the backend has it, follow the same steps as for Jira. |
 
 Not planned:
 
