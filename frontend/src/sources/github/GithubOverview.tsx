@@ -84,31 +84,124 @@ export default function GithubOverview() {
       ]),
     [gitGraphQuery.data, githubGraphQuery.data],
   );
-  const graphError = githubGraphQuery.error ?? gitGraphQuery.error;
+  const graphError =
+    githubGraphQuery.isError && gitGraphQuery.isError
+      ? getQueryErrorMessage(
+          githubGraphQuery.error,
+          "Failed to load the GitHub and Git activity chart.",
+        )
+      : githubGraphQuery.isError
+        ? `GitHub chart: ${getQueryErrorMessage(githubGraphQuery.error, "Failed to load GitHub activity.")}`
+        : gitGraphQuery.isError
+          ? `Git chart: ${getQueryErrorMessage(gitGraphQuery.error, "Failed to load Git commit activity.")}`
+          : null;
 
   const isRepositoryScoped = Boolean(selectedRepositoryId);
   const github = githubQuery.data;
   const git = gitQuery.data;
   const cardPicks: DashboardCardPick[] = isRepositoryScoped
     ? [
-        { dashboard: git, key: "commits" },
-        { dashboard: github, key: "issues" },
-        { dashboard: github, key: "pull_requests" },
-        { dashboard: github, key: "contributors" },
-        { dashboard: github, key: "forks" },
-        { dashboard: github, key: "stars" },
+        {
+          dashboard: git,
+          key: "commits",
+          title: "Commits",
+          isLoading: gitQuery.isPending,
+          isError: gitQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "issues",
+          title: "Issues",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "pull_requests",
+          title: "Pull requests",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "contributors",
+          title: "Contributors",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "forks",
+          title: "Forks",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "stars",
+          title: "Stars",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
       ]
     : [
-        { dashboard: github, key: "repositories" },
-        { dashboard: github, key: "issues" },
-        { dashboard: github, key: "pull_requests" },
-        { dashboard: git, key: "commits" },
-        { dashboard: github, key: "contributors" },
+        {
+          dashboard: github,
+          key: "repositories",
+          title: "Repositories",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "issues",
+          title: "Issues",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "pull_requests",
+          title: "Pull requests",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
+        {
+          dashboard: git,
+          key: "commits",
+          title: "Commits",
+          isLoading: gitQuery.isPending,
+          isError: gitQuery.isError,
+        },
+        {
+          dashboard: github,
+          key: "contributors",
+          title: "Contributors",
+          isLoading: githubQuery.isPending,
+          isError: githubQuery.isError,
+        },
       ];
   const infoBoxItems = buildDashboardCardItems(
     cardPicks,
     githubQuery.isPending || gitQuery.isPending,
   );
+  const statsError =
+    githubQuery.isError && gitQuery.isError
+      ? getQueryErrorMessage(
+          githubQuery.error,
+          "Failed to load GitHub and Git metrics.",
+        )
+      : githubQuery.isError
+        ? `GitHub metrics: ${getQueryErrorMessage(githubQuery.error, "Failed to load GitHub metrics.")}`
+        : gitQuery.isError
+          ? `Git metrics: ${getQueryErrorMessage(gitQuery.error, "Failed to load Git metrics.")}`
+          : null;
+
+  // Date range covers creation timestamps; leave maxDate unbounded so users
+  // can also filter to later close/merge activity timestamps.
+  const filterDateBounds = dateBounds.minDate
+    ? { minDate: dateBounds.minDate }
+    : undefined;
 
   return (
     <OverviewLayout
@@ -125,23 +218,48 @@ export default function GithubOverview() {
           onStartDateChange={setStartDate}
           onEndDateChange={setEndDate}
           isSourceListPending={repositoryCatalogQuery.isPending}
-          dateRange={dateBounds}
+          sourceListError={
+            repositoryCatalogQuery.isError
+              ? getQueryErrorMessage(
+                  repositoryCatalogQuery.error,
+                  "Couldn't load repositories.",
+                )
+              : null
+          }
+          onRetrySourceList={() => void repositoryCatalogQuery.refetch()}
+          isSourceListRetrying={repositoryCatalogQuery.isFetching}
+          dateRange={filterDateBounds}
         />
       }
       chart={
         <OverviewChartSection
           title="GitHub Activity"
           data={graphSeries}
-          loading={githubGraphQuery.isPending || gitGraphQuery.isPending}
-          error={
-            graphError
-              ? getQueryErrorMessage(graphError, "Failed to load the GitHub chart.")
-              : null
+          loading={
+            (githubGraphQuery.isPending || gitGraphQuery.isPending) &&
+            graphSeries.length === 0 &&
+            !graphError
           }
+          error={graphError}
+          onRetry={() => {
+            if (githubGraphQuery.isError) void githubGraphQuery.refetch();
+            if (gitGraphQuery.isError) void gitGraphQuery.refetch();
+          }}
+          isRetrying={githubGraphQuery.isFetching || gitGraphQuery.isFetching}
           emptyMessage="No series found for the selected filters."
         />
       }
-      stats={<OverviewStatsSection items={infoBoxItems} />}
+      stats={
+        <OverviewStatsSection
+          items={infoBoxItems}
+          error={statsError}
+          onRetry={() => {
+            if (githubQuery.isError) void githubQuery.refetch();
+            if (gitQuery.isError) void gitQuery.refetch();
+          }}
+          isRetrying={githubQuery.isFetching || gitQuery.isFetching}
+        />
+      }
     />
   );
 }

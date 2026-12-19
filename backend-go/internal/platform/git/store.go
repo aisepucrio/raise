@@ -58,26 +58,31 @@ func toCommit(c sqlc.Commit) Commit {
 // Register adds a repository (idempotently) and attaches every forge whose
 // MatchRemote recognises its URL.
 func (p *Platform) Register(ctx context.Context, rawURL string) (Repository, error) {
+	input, err := repositoryParams(rawURL)
+	if err != nil {
+		return Repository{}, err
+	}
 	var repo Repository
-	err := pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
 		var err error
-		repo, err = p.register(ctx, p.q.WithTx(tx), rawURL)
+		repo, err = p.register(ctx, p.q.WithTx(tx), input)
 		return err
 	})
 	return repo, err
 }
 
-func (p *Platform) register(ctx context.Context, q *sqlc.Queries, rawURL string) (Repository, error) {
+func repositoryParams(rawURL string) (sqlc.UpsertRepositoryParams, error) {
 	canonical, host, path, err := NormalizeURL(rawURL)
-	if err != nil {
-		return Repository{}, err
-	}
-	row, err := q.UpsertRepository(ctx, sqlc.UpsertRepositoryParams{Url: canonical, Host: host, Path: path})
+	return sqlc.UpsertRepositoryParams{Url: canonical, Host: host, Path: path}, err
+}
+
+func (p *Platform) register(ctx context.Context, q *sqlc.Queries, input sqlc.UpsertRepositoryParams) (Repository, error) {
+	row, err := q.UpsertRepository(ctx, input)
 	if err != nil {
 		return Repository{}, err
 	}
 	for _, e := range p.order {
-		ref, ok := e.MatchRemote(host, path)
+		ref, ok := e.MatchRemote(input.Host, input.Path)
 		if !ok {
 			continue
 		}
@@ -301,18 +306,16 @@ func (p *Platform) RepositoryData(ctx context.Context, id int64) (RepositoryData
 	return out, nil
 }
 
+// repoLockScope names the advisory lock that serialises starting a
+// collection on a repository (shared) with deleting its data (exclusive).
+// It is keyed by the repository's canonical URL, which StartCollection knows
+// before it upserts the repository row, so both sides lock in the same order.
+const repoLockScope = "git_repository"
+
 // DeleteRepositoryData removes one part of what was mined for the
 // repository, then returns what remains.
 func (p *Platform) DeleteRepositoryData(ctx context.Context, id int64, from platform.ID, key string) (RepositoryData, error) {
-	repo, err := p.GetRepository(ctx, id)
-	if err != nil {
-		return RepositoryData{}, err
-	}
-	if err := p.checkIdle(ctx, id); err != nil {
-		return RepositoryData{}, err
-	}
-	err = pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
-		q := p.q.WithTx(tx)
+	err := p.deleteOnIdleRepository(ctx, id, func(tx pgx.Tx, q *sqlc.Queries, repo Repository) error {
 		if from != ID {
 			e, ok := p.enrichers[from]
 			if _, hosted := repo.Remote(from); !ok || !hosted {
@@ -339,15 +342,7 @@ func (p *Platform) DeleteRepositoryData(ctx context.Context, id int64, from plat
 // Commits that other repositories also contain are kept for them. Its mirror
 // is removed by the worker's next PruneMirrors.
 func (p *Platform) DeleteRepository(ctx context.Context, id int64) error {
-	repo, err := p.GetRepository(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := p.checkIdle(ctx, id); err != nil {
-		return err
-	}
-	return pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
-		q := p.q.WithTx(tx)
+	return p.deleteOnIdleRepository(ctx, id, func(tx pgx.Tx, q *sqlc.Queries, repo Repository) error {
 		// Forge tables keyed by the repository cascade from it; commits are
 		// only linked to it, so they are deleted explicitly.
 		if err := p.deleteCommits(ctx, tx, q, repo); err != nil {
@@ -355,6 +350,31 @@ func (p *Platform) DeleteRepository(ctx context.Context, id int64) error {
 		}
 		_, err := q.DeleteRepository(ctx, id)
 		return err
+	})
+}
+
+// deleteOnIdleRepository runs del in a transaction that holds the
+// repository's lock exclusively, re-reads the repository, and refuses while
+// any job for it is queued or running. Holding the lock, no collection can
+// enqueue jobs between the check and the deletion.
+func (p *Platform) deleteOnIdleRepository(ctx context.Context, id int64, del func(pgx.Tx, *sqlc.Queries, Repository) error) error {
+	repo, err := p.GetRepository(ctx, id)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
+		if err := jobkit.LockScope(ctx, tx, repoLockScope, repo.URL, true); err != nil {
+			return err
+		}
+		q := p.q.WithTx(tx)
+		current, err := p.getRepository(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := p.checkIdle(ctx, tx, id); err != nil {
+			return err
+		}
+		return del(tx, q, current)
 	})
 }
 
@@ -378,8 +398,8 @@ func (p *Platform) deleteCommits(ctx context.Context, tx pgx.Tx, q *sqlc.Queries
 }
 
 // checkIdle refuses to delete data that queued or running jobs are writing.
-func (p *Platform) checkIdle(ctx context.Context, id int64) error {
-	n, err := jobkit.UnfinishedJobs(ctx, p.deps.DB, map[string]any{"repository_id": id})
+func (p *Platform) checkIdle(ctx context.Context, tx pgx.Tx, id int64) error {
+	n, err := jobkit.UnfinishedJobs(ctx, tx, map[string]any{"repository_id": id})
 	if err != nil {
 		return err
 	}

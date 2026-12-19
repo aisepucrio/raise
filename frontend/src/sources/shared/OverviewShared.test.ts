@@ -12,17 +12,19 @@ const dashboard: Dashboard = {
   entities: [],
   cards: [
     { key: "issues", label: "Issues", type: "integer", value: 1234, windowed: true },
+    { key: "open_issues", label: "Open issues", type: "integer", value: 0, windowed: true },
     { key: "stars", label: "Stars", type: "integer", value: null, windowed: false },
   ],
   last_mined_at: null,
 };
 
 describe("buildDashboardCardItems", () => {
-  it("formats picked cards with the API's labels", () => {
+  it("formats picked cards with the API's labels, distinguishing zero from unavailable", () => {
     expect(
       buildDashboardCardItems(
         [
           { dashboard, key: "issues" },
+          { dashboard, key: "open_issues" },
           { dashboard, key: "stars" },
           { dashboard, key: "missing", title: "Missing" },
         ],
@@ -30,14 +32,26 @@ describe("buildDashboardCardItems", () => {
       ),
     ).toEqual([
       { title: "Issues", number: "1,234" },
+      { title: "Open issues", number: "0" },
       { title: "Stars", number: "-" },
       { title: "Missing", number: "-" },
     ]);
   });
 
-  it("shows a placeholder while the dashboard loads", () => {
-    expect(buildDashboardCardItems([{ dashboard: undefined, key: "issues" }], true)).toEqual([
-      { title: "issues", number: "..." },
+  it("shows readable labels while loading and distinguishes request errors per platform", () => {
+    expect(
+      buildDashboardCardItems(
+        [
+          { dashboard: undefined, key: "pull_requests", isLoading: true },
+          { dashboard: undefined, key: "commits", title: "Commits", isError: true },
+          { dashboard, key: "issues" },
+        ],
+        false,
+      ),
+    ).toEqual([
+      { title: "Pull requests", number: "..." },
+      { title: "Commits", number: "Error" },
+      { title: "Issues", number: "1,234" },
     ]);
   });
 });

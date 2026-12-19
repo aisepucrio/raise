@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CollectFormModal } from "@/components/collect";
 import { FormInput } from "@/components/form";
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { SelectionButton } from "@/components/selection-button";
 import { containsItemIgnoreCase } from "@/sources/shared/CollectShared";
 import { parseJiraUrl } from "@/sources/shared/parseCollectUrl";
@@ -14,6 +15,10 @@ type JiraCollectModalProps = {
   projects: readonly string[];
   // Keys of the site's projects Raise already has, to pick without typing.
   knownProjects: readonly string[];
+  isKnownProjectsLoading?: boolean;
+  knownProjectsError?: string | null;
+  isRetryingKnownProjects?: boolean;
+  onRetryKnownProjects?: () => void;
   onClose: () => void;
   // `site` is set when the project was given as a URL and the form has no
   // site yet.
@@ -27,6 +32,10 @@ export default function JiraCollectModal({
   site,
   projects,
   knownProjects,
+  isKnownProjectsLoading = false,
+  knownProjectsError = null,
+  isRetryingKnownProjects = false,
+  onRetryKnownProjects,
   onClose,
   onAddProject,
 }: JiraCollectModalProps) {
@@ -96,23 +105,49 @@ export default function JiraCollectModal({
         error={error ?? undefined}
       />
 
-      {pickable.length > 0 ? (
+      {currentSite || knownProjectsError || isKnownProjectsLoading ? (
         <div className="mt-4 space-y-2">
           <p className="text-xs font-semibold text-(--color-secondary)">
             Or pick one of this site's projects already in Raise
           </p>
-          <div className="flex max-h-40 flex-wrap gap-2 overflow-auto">
-            {pickable.map((key) => (
-              <SelectionButton
-                key={key}
-                size="sm"
-                fullWidth={false}
-                pressed={false}
-                text={key}
-                onPressedChange={() => add(key)}
-              />
-            ))}
-          </div>
+
+          {isKnownProjectsLoading ? (
+            <p
+              role="status"
+              aria-live="polite"
+              className="text-xs text-(--color-secondary-muted)"
+            >
+              Loading known projects…
+            </p>
+          ) : knownProjectsError ? (
+            <InlineErrorAlert
+              variant="compact"
+              message={`${knownProjectsError} You can still type a project key or paste a URL above.`}
+              onRetry={onRetryKnownProjects}
+              isRetrying={isRetryingKnownProjects}
+            />
+          ) : knownProjects.length === 0 ? (
+            <p className="text-xs text-(--color-secondary-muted)">
+              No projects from this site in Raise yet.
+            </p>
+          ) : pickable.length === 0 ? (
+            <p className="text-xs text-(--color-secondary-muted)">
+              All projects from this site already in Raise have been added.
+            </p>
+          ) : (
+            <div className="flex max-h-40 flex-wrap gap-2 overflow-auto">
+              {pickable.map((key) => (
+                <SelectionButton
+                  key={key}
+                  size="sm"
+                  fullWidth={false}
+                  pressed={false}
+                  text={key}
+                  onPressedChange={() => add(key)}
+                />
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
     </CollectFormModal>

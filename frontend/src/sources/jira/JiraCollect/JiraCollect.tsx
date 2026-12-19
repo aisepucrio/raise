@@ -8,10 +8,12 @@ import {
   CollectWrapper,
 } from "@/components/collect";
 import { FormDateSelector, FormInput } from "@/components/form";
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { SelectionButton } from "@/components/selection-button";
 import { StartEndDateFilter } from "@/components/start-end-datefilter";
 import { WarningBox } from "@/components/warning-box";
 import {
+  getQueryErrorMessage,
   hasRole,
   useCredentialsQuery,
   useJiraProjectsQuery,
@@ -72,6 +74,23 @@ export default function JiraCollect() {
       .filter((p) => p.site_id === siteId)
       .map((p) => p.key);
   }, [sitesQuery.data, projectsQuery.data, normalizedSite]);
+
+  const knownEntitiesError = sitesQuery.isError
+    ? getQueryErrorMessage(
+        sitesQuery.error,
+        "Couldn't load Jira sites already in Raise.",
+      )
+    : projectsQuery.isError
+      ? getQueryErrorMessage(
+          projectsQuery.error,
+          "Couldn't load Jira projects already in Raise.",
+        )
+      : null;
+
+  function retryKnownEntities() {
+    if (sitesQuery.isError) void sitesQuery.refetch();
+    if (projectsQuery.isError) void projectsQuery.refetch();
+  }
 
   const hasJiraToken = (credentialsQuery.data ?? []).some(
     (c) => c.platform === "jira" && c.status === "active",
@@ -155,6 +174,18 @@ export default function JiraCollect() {
               <option key={s.id} value={s.base_url.replace("https://", "")} />
             ))}
           </datalist>
+          {sitesQuery.isError ? (
+            <InlineErrorAlert
+              variant="compact"
+              className="max-w-xl"
+              message={`${getQueryErrorMessage(
+                sitesQuery.error,
+                "Couldn't load known Jira sites.",
+              )} You can still type a site manually.`}
+              onRetry={() => void sitesQuery.refetch()}
+              isRetrying={sitesQuery.isFetching}
+            />
+          ) : null}
         </section>
 
         <CollectTagsSection
@@ -274,6 +305,10 @@ export default function JiraCollect() {
         site={site}
         projects={projects}
         knownProjects={knownProjects}
+        isKnownProjectsLoading={sitesQuery.isPending || projectsQuery.isPending}
+        knownProjectsError={knownEntitiesError}
+        isRetryingKnownProjects={sitesQuery.isFetching || projectsQuery.isFetching}
+        onRetryKnownProjects={retryKnownEntities}
         onClose={() => setIsAddModalOpen(false)}
         onAddProject={handleAddProject}
       />

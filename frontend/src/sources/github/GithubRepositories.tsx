@@ -5,6 +5,7 @@ import { ExternalLink, Trash2 } from "lucide-react";
 import { Button } from "@/components/button";
 import { FormatDateItem } from "@/components/format-date-item";
 import { FormInput } from "@/components/form";
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { Loader } from "@/components/loader";
 import {
   Table,
@@ -31,6 +32,7 @@ import {
   confirmRemovePart,
   formatCount,
   platformLabel,
+  resolveDestructiveBlockReason,
 } from "@/sources/shared/DataManagement";
 
 // The GitHub source's entities page (/entities?source=github): registered
@@ -57,6 +59,10 @@ export default function GithubRepositories() {
     );
   }
 
+  const hasList = repositoriesQuery.data !== undefined;
+  const isPending = !hasList && repositoriesQuery.isPending;
+  const loadError = repositoriesQuery.error;
+
   const repositories = useMemo(() => {
     const term = filter.trim().toLowerCase();
     const all = repositoriesQuery.data ?? [];
@@ -67,20 +73,39 @@ export default function GithubRepositories() {
     <section className="flex min-h-0 flex-col gap-4">
       <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section className="space-y-2" aria-label="Repository list">
-          <FormInput
-            id="repositories-filter"
-            label="Filter"
-            placeholder="owner/name or host"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
-          {repositoriesQuery.isError ? (
-            <p className="text-sm text-(--color-red)">
-              {getQueryErrorMessage(
-                repositoriesQuery.error,
-                "Failed to load repositories.",
-              )}
-            </p>
+          <div className="flex items-end justify-between gap-2">
+            <FormInput
+              id="repositories-filter"
+              label="Filter"
+              placeholder="owner/name or host"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              wrapperClassName="min-w-0 flex-1"
+            />
+            {hasList && repositoriesQuery.isFetching && !loadError ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="pb-2 text-xs text-(--color-secondary-muted)"
+              >
+                Refreshing…
+              </span>
+            ) : null}
+          </div>
+          {loadError ? (
+            <InlineErrorAlert
+              message={
+                <>
+                  {getQueryErrorMessage(
+                    loadError,
+                    "Failed to load repositories.",
+                  )}
+                  {hasList ? " Showing the last loaded list." : ""}
+                </>
+              }
+              onRetry={() => void repositoriesQuery.refetch()}
+              isRetrying={repositoriesQuery.isFetching}
+            />
           ) : null}
           <div className="overflow-auto rounded-xl border-2 border-(--color-secondary-soft) p-2">
             <Table>
@@ -92,7 +117,7 @@ export default function GithubRepositories() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {repositoriesQuery.isPending ? (
+                {isPending ? (
                   <TableRow>
                     <TableCell colSpan={3}>
                       <div className="h-12">
@@ -101,16 +126,26 @@ export default function GithubRepositories() {
                     </TableCell>
                   </TableRow>
                 ) : null}
-                {!repositoriesQuery.isPending && repositories.length === 0 ? (
+                {!hasList && !isPending ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={3}
+                      className="py-6 text-center text-(--color-secondary-muted)"
+                    >
+                      The repository list couldn't be loaded.
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                {hasList && repositories.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={3} className="py-6 text-center">
-                      {filter
+                      {filter.trim()
                         ? "No repository matches the filter."
                         : "No repositories yet. Collections register them."}
                     </TableCell>
                   </TableRow>
                 ) : null}
-                {repositories.map((repository) => (
+                {(hasList ? repositories : []).map((repository) => (
                   <RepositoryRow
                     key={repository.id}
                     repository={repository}
@@ -198,28 +233,54 @@ function RepositoryDetail({
   const removeMutation = useRemoveRepositoryDataMutation();
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
-  if (dataQuery.isPending) {
+  const hasData = dataQuery.data !== undefined;
+  const destructiveBlockedReason = resolveDestructiveBlockReason({
+    isError: dataQuery.isError,
+    isFetching: dataQuery.isFetching,
+    hasData,
+  });
+
+  if (!hasData && dataQuery.isPending) {
     return (
       <div className="h-24">
         <Loader />
       </div>
     );
   }
-  if (dataQuery.isError) {
+  if (!hasData && dataQuery.isError) {
     return (
-      <p className="text-sm text-(--color-red)">
-        {getQueryErrorMessage(
+      <InlineErrorAlert
+        className="self-start rounded-xl p-4"
+        message={getQueryErrorMessage(
           dataQuery.error,
           "Failed to load the repository's data.",
         )}
-      </p>
+        onRetry={() => void dataQuery.refetch()}
+        isRetrying={dataQuery.isFetching}
+      />
     );
   }
+  if (!dataQuery.data) return null;
 
   const { repository, parts } = dataQuery.data;
+  const fullRepoLabel = `${repository.host}/${repository.path}`;
 
   async function handleRemove(part: DataPart) {
-    if (!confirmRemovePart(part, repository.path, "other repositories")) return;
+    if (destructiveBlockedReason) return;
+    const cascadeNote =
+      part.platform === "git" && part.key === "commits"
+        ? "Removing Git commits also removes their changed files, file diffs, branches, tags, and any forge commit data for this repository."
+        : undefined;
+    if (
+      !confirmRemovePart(
+        part,
+        fullRepoLabel,
+        "other repositories",
+        cascadeNote,
+      )
+    ) {
+      return;
+    }
     try {
       await removeMutation.mutateAsync({
         id,
@@ -227,13 +288,13 @@ function RepositoryDetail({
         key: part.key,
       });
       toast.success(undefined, {
-        description: `Removed "${part.label}" from ${repository.path}.`,
+        description: `Removed ${platformLabel(part.platform)} "${part.label}" from ${fullRepoLabel}.`,
       });
     } catch (error) {
       toast.error(undefined, {
         description: getQueryErrorMessage(
           error,
-          `Couldn't remove "${part.label}".`,
+          `Couldn't remove ${platformLabel(part.platform)} "${part.label}".`,
         ),
       });
     }
@@ -242,24 +303,46 @@ function RepositoryDetail({
   return (
     <section
       className="space-y-3 self-start"
-      aria-label={`Data of ${repository.path}`}
+      aria-label={`Data of ${fullRepoLabel}`}
     >
+      {dataQuery.isError ? (
+        <InlineErrorAlert
+          message={`${getQueryErrorMessage(
+            dataQuery.error,
+            "Failed to refresh the repository's data.",
+          )} Showing the last loaded data; destructive actions are disabled until it reloads.`}
+          onRetry={() => void dataQuery.refetch()}
+          isRetrying={dataQuery.isFetching}
+        />
+      ) : null}
+
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border-2 border-(--color-secondary-soft) p-4">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-lg font-bold wrap-break-word">
-            {repository.path}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-bold wrap-break-word">
+              {repository.path}
+            </h2>
+            {dataQuery.isFetching && !dataQuery.isError ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="text-xs text-(--color-secondary-muted)"
+              >
+                Refreshing…
+              </span>
+            ) : null}
+          </div>
           <a
             href={repository.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm text-(--color-secondary-muted) hover:underline"
+            className="inline-flex items-center gap-1 text-sm break-all text-(--color-secondary-muted) hover:underline"
           >
             {repository.url}
-            <ExternalLink className="size-3.5" aria-hidden="true" />
+            <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
           </a>
           <p className="text-xs text-(--color-secondary-muted)">
-            #{repository.id} · hosted on{" "}
+            #{repository.id} · {repository.host} · hosted on{" "}
             {repository.remotes.length > 0
               ? repository.remotes
                   .map((r) => platformLabel(r.platform))
@@ -271,17 +354,19 @@ function RepositoryDetail({
           fullWidth={false}
           text="Delete repository"
           icon={<Trash2 />}
-          disabled={removeMutation.isPending}
+          title={destructiveBlockedReason ?? "Delete repository"}
+          disabled={removeMutation.isPending || Boolean(destructiveBlockedReason)}
           onClick={() => setIsDeleteOpen(true)}
         />
       </div>
 
       <DataPartsTable
         parts={parts}
-        entityName={repository.path}
+        entityName={fullRepoLabel}
         sharedTitle="Also contained by other repositories (forks); removing keeps them for those"
         showPlatform
         isRemovePending={removeMutation.isPending}
+        removeDisabledReason={destructiveBlockedReason}
         onRemove={(part) => void handleRemove(part)}
       />
       <p className="text-xs text-(--color-secondary-muted)">
@@ -293,6 +378,7 @@ function RepositoryDetail({
       <DeleteRepositoryModal
         open={isDeleteOpen}
         data={dataQuery.data}
+        blockedReason={destructiveBlockedReason}
         onClose={() => setIsDeleteOpen(false)}
         onDeleted={onDeleted}
       />
@@ -305,17 +391,21 @@ function RepositoryDetail({
 function DeleteRepositoryModal({
   open,
   data,
+  blockedReason,
   onClose,
   onDeleted,
 }: {
   open: boolean;
   data: RepositoryData;
+  blockedReason: string | null;
   onClose: () => void;
   onDeleted: () => void;
 }) {
   const deleteMutation = useDeleteRepositoryMutation();
   const { repository, parts } = data;
+  const fullRepoLabel = `${repository.host}/${repository.path}`;
   const collected = parts.filter((p) => p.item_count > 0);
+  const hasShared = parts.some((p) => p.shared_count > 0);
 
   function close() {
     deleteMutation.reset();
@@ -325,26 +415,34 @@ function DeleteRepositoryModal({
   async function handleConfirm() {
     await deleteMutation.mutateAsync(repository.id);
     toast.success(undefined, {
-      description: `Deleted ${repository.path} and its data.`,
+      description: `Deleted ${fullRepoLabel} and its data.`,
     });
     close();
     onDeleted();
   }
 
+  const sharedNote = hasShared
+    ? " Commits and diffs that other repositories (forks) also contain are kept for them."
+    : " Commits that other repositories also contain are kept for them.";
+
   return (
     <TypedDeleteModal
       open={open}
       title="Delete repository"
-      subtitle={repository.url}
+      subtitle={`${fullRepoLabel} (${repository.url})`}
       warning={
         collected.length > 0
-          ? `This deletes the repository and everything collected for it: ${collected
-              .map((p) => `${p.label} (${formatCount(p.item_count)})`)
+          ? `This deletes ${fullRepoLabel} and everything collected for it: ${collected
+              .map(
+                (p) =>
+                  `${platformLabel(p.platform)} ${p.label} (${formatCount(p.item_count)})`,
+              )
               .join(
                 ", ",
-              )}. Commits that other repositories also contain are kept for them. It can't be undone.`
-          : "Nothing was collected for this repository yet. Deleting it removes its registration. It can't be undone."
+              )}.${sharedNote} GitHub user profiles are shared across repositories and are kept. It can't be undone.`
+          : `Nothing was collected for ${fullRepoLabel} yet. Deleting it removes its registration. It can't be undone.`
       }
+      blockedReason={blockedReason}
       confirmValue={repository.path}
       inputId="delete-repository-confirm"
       submitText="Delete repository"

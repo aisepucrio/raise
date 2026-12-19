@@ -202,13 +202,19 @@ are the database column names (`github_created_at`, `first_mined_at`, ...).
 
 The GitHub overview combines two dashboards scoped to the same repository ID:
 `github` (issues, pull requests, contributors, stars, forks, ...) and `git`
-(commits). Cards are picked by `key` and shown with the API's `label`;
-`buildDashboardCardItems` formats them (`null` shows "-"). The chart combines
+(commits). Cards are picked by `key` and shown with the API's `label` (with
+human-readable fallbacks while loading or on failure);
+`buildDashboardCardItems` distinguishes loading (`...`), failures (`Error`),
+unavailable values (`-`), and successful zeros (`0`). The chart combines
 git's `activity` commits series with github's `activity` graph:
 `buildLineSeriesFromDashboardGraphs` aligns their `buckets` on their union,
-with zeros where a platform has no data. The date pickers are bounded by both
-platforms' date ranges (`mergeDateRanges`), and the interval is chosen from
-the selected or available dates.
+with zeros where a platform has no data. If one platform's request fails while
+the other succeeds, loaded cards and chart series remain visible alongside an
+inline error with Retry; entity-selector failures are also shown inline with
+Retry. The date pickers use the merged `minDate` (`mergeDateRanges`) and leave
+`maxDate` unbounded so users can filter to later close, merge, resolution, or
+comment timestamps; the interval is chosen from the selected or available
+dates.
 
 The date inputs are inclusive days; `toApiSince`/`toApiUntil` convert them to
 the API's window: `since` at midnight UTC of the first day, `until` at
@@ -235,8 +241,9 @@ with fresh filters and cursors.
 
 Every section renders [`DatasetPreview`](src/sources/shared/DatasetPreview.tsx),
 which waits for the dataset catalogue and offers the entity filter only when
-the dataset's columns allow it, and the date filter only when it has a time
-column, so it never sends a parameter the dataset rejects (a 422). The date
+the dataset's columns allow it, the date filter only when it has a time
+column, and the search input only when at least one column is `searchable`,
+so it never sends a parameter the dataset rejects (a 422). The date
 picker is bounded by the dashboard's date range only on sections whose time
 column that range describes (`dateBounds`: git's commits, files and diffs;
 GitHub's issues, pull requests and releases; Jira's issues); elsewhere, such
@@ -246,23 +253,30 @@ entity filter's options are the platform dashboard's `entities`, and the
 source says how to apply one (`DatasetEntityFilter`): a repository is
 `repository_id=`; a Jira project (`<site_id>:<jira_id>`) is
 `site_id=&project_jira_id=`, on the datasets that have both columns.
-Requests send `limit` and `cursor` (see below), `search`, `sort` (`col` or
+Requests send `limit` and `cursor` (see below), `search` (when searchable), `sort` (`col` or
 `-col`, three-state), `since`/`until` (`YYYY-MM-DD`, until exclusive) and
 the entity's columns. Columns the catalogue
-marks unsortable (long text, JSON) can't be sorted. The response is
+marks unsortable (`sortable: false`, e.g. long text, JSON) render as plain
+non-interactive headers without sort icons. Catalogue failures, missing
+datasets, preview errors, and entity-selector errors render persistent inline
+alerts with Retry (keeping cached rows visible on refresh failure) rather than
+empty states or duplicate toasts. The response is
 `{count, limit, next_cursor, results}`; columns are derived from the rows.
 
-Paging is by keyset cursor, so pages open in order: `DatasetPreview` keeps
-the cursors it has seen (`cursors[n]` fetches page `n + 1`) and records each
-page's `next_cursor`. The footer still numbers pages from `count`, but
-disables those past the last known cursor (`maxReachablePage`), including the
-last page until it is reached. Changing a filter, the sort or the page size
-drops the cursors and returns to page 1, since a cursor only holds for the
-query it was made with.
+Paging is by keyset cursor, so pages open in order: `DatasetPreview` keys its
+cursor state by the active filter/sort/page-size signature so changing any of
+them resets synchronously to page 1 without sending an obsolete cursor. The
+footer still numbers pages from `count`, but disables those past the last known
+cursor (`maxReachablePage`), including the last page until it is reached, and
+never resets pagination on failed or placeholder responses.
 
 Export builds the same query (no paging) with `format=json|csv` and opens it
 as a link: a same-origin GET with the session cookie, streamed by the API as
-an attachment, so it is the currently filtered table. The export dialog says so: it shows
+an attachment, so it is the currently filtered table. Export stays disabled
+(and blocked inside `PreviewExportModal` if state changes while open) during
+initial loading, debounced search input, active fetches, `keepPreviousData`
+placeholder states, failures, or zero matching rows, so the displayed count
+and applied filters always match the exported dataset. The export dialog shows
 the number of matching rows and lists the filters in words (repository,
 dates on the time column, search, sort), and notes that hidden columns are
 still exported (`PreviewExportModal`'s optional `rowCount` and
@@ -392,16 +406,23 @@ page). The API renews the session token, so the user stays logged in here;
 their other sessions end and their API keys are revoked.
 
 **Repositories** (`/entities?source=github`): admin only. The list is git's `repositories` dataset
-(every page), filtered in the browser. Selecting one loads
+(every page), filtered in the browser; failed loads show an inline error with
+Retry (keeping the last loaded list on background refresh failure) instead of
+an empty state. Selecting one loads
 `GET /api/repositories/{id}/data`: each part of what was collected (git's
 commits and file diffs, then GitHub's details, issues, pull requests, commit
 authors and PR links, releases) with its item count, how many items other
-repositories (forks) also contain, and when it was last collected. Each part
-has a remove button (with a confirmation that says what's kept), and the
-repository a delete button whose dialog lists what will go and needs the
-repository's path typed. Both refresh dashboards, previews and repository
-lists. A 409 (jobs of the repository still running) is shown as a toast or in
-the dialog.
+repositories (forks) also contain, and when it was last collected. Destructive
+actions (part removal and repository deletion, rechecked inside the modal) stay
+disabled while detail data is refreshing or failed to load. Each part
+has a remove button (with a confirmation naming host/path, platform, cascading
+deletions and kept shared items), and the
+repository a delete button whose scrollable, non-dismissible-while-pending
+dialog lists what will go and needs the repository's path typed. The shared
+`ModalShell` uses a native modal dialog so background controls stay inert and
+focus returns to the opener on close. Both actions refresh
+dashboards, previews and repository lists. A 409 (jobs of the repository still
+running) is shown as a toast or inline in the dialog.
 
 **Projects** (`/entities?source=jira`): admin only, built like Repositories
 from the same `DataManagement` pieces. The list is Jira's `sites` and
@@ -413,7 +434,7 @@ other projects also have, which removing keeps. Deleting a project needs its
 key typed. Each site row has a delete button whose dialog lists its projects
 and user count and needs the host typed. Since deleting a site deletes every
 project on it, the button (and the dialog's submit) stays disabled until the
-project list has loaded and isn't refreshing; if either list fails, an error
+unfiltered site and project lists have loaded and neither is refreshing; if either list fails, an error
 with a Retry button replaces the list, or sits above the last loaded one. A 409 means a Jira collection on
 the site is still running.
 

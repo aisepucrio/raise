@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/button";
 import { FormatDateItem } from "@/components/format-date-item";
 import { FormInput } from "@/components/form";
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { Loader } from "@/components/loader";
 import {
   Table,
@@ -35,6 +36,8 @@ import {
   TypedDeleteModal,
   confirmRemovePart,
   formatCount,
+  platformLabel,
+  resolveDestructiveBlockReason,
 } from "@/sources/shared/DataManagement";
 
 // A project's ID in the URL and the Jira dashboard: `<site_id>:<jira_id>`.
@@ -82,7 +85,7 @@ export default function JiraProjects() {
 
   // Sites with their projects, filtered by host, key or name. A site
   // matching the filter keeps all its projects.
-  const groups = useMemo(() => {
+  const allGroups = useMemo(() => {
     const term = filter.trim().toLowerCase();
     const projects = projectsQuery.data ?? [];
     return (sitesQuery.data ?? [])
@@ -97,18 +100,23 @@ export default function JiraProjects() {
                 p.name.toLowerCase().includes(term),
             );
         return { site, projects: own, shown, visible: siteMatches || shown.length > 0 };
-      })
-      .filter((g) => g.visible);
+      });
   }, [sitesQuery.data, projectsQuery.data, filter]);
+
+  const groups = allGroups.filter((group) => group.visible);
 
   // Both lists are needed: without the projects, every site would look
   // empty. A failed refresh keeps the last lists on screen, but deleting a
-  // site needs a current project list, since it deletes all of them.
+  // site needs current site and project lists, since it deletes all of them.
   const hasLists = sitesQuery.data !== undefined && projectsQuery.data !== undefined;
   const isPending = !hasLists && (sitesQuery.isPending || projectsQuery.isPending);
   const loadError = sitesQuery.error ?? projectsQuery.error;
-  const canDeleteSites = projectsQuery.isSuccess && !projectsQuery.isFetching;
-  const siteGroup = groups.find((g) => g.site.id === siteToDelete?.id);
+  const isRefreshingLists = sitesQuery.isFetching || projectsQuery.isFetching;
+  const canDeleteSites =
+    sitesQuery.isSuccess &&
+    projectsQuery.isSuccess &&
+    !isRefreshingLists;
+  const siteGroup = allGroups.find((g) => g.site.id === siteToDelete?.id);
 
   function retry() {
     if (sitesQuery.isError) void sitesQuery.refetch();
@@ -119,31 +127,36 @@ export default function JiraProjects() {
     <section className="flex min-h-0 flex-col gap-4">
       <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section className="space-y-2" aria-label="Project list">
-          <FormInput
-            id="jira-projects-filter"
-            label="Filter"
-            placeholder="Key, name or site"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
-          {loadError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--color-red) p-3 text-sm text-(--color-red)"
-            >
-              <span>
-                {getQueryErrorMessage(loadError, "Failed to load Jira projects.")}
-                {hasLists ? " Showing the last loaded list; sites can't be deleted until it reloads." : ""}
+          <div className="flex items-end justify-between gap-2">
+            <FormInput
+              id="jira-projects-filter"
+              label="Filter"
+              placeholder="Key, name or site"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              wrapperClassName="min-w-0 flex-1"
+            />
+            {hasLists && isRefreshingLists && !loadError ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="pb-2 text-xs text-(--color-secondary-muted)"
+              >
+                Refreshing…
               </span>
-              <Button
-                fullWidth={false}
-                className="min-h-8.5 px-3 py-1"
-                text="Retry"
-                icon={<RefreshCw />}
-                disabled={sitesQuery.isFetching || projectsQuery.isFetching}
-                onClick={retry}
-              />
-            </div>
+            ) : null}
+          </div>
+          {loadError ? (
+            <InlineErrorAlert
+              message={
+                <>
+                  {getQueryErrorMessage(loadError, "Failed to load Jira projects.")}
+                  {hasLists ? " Showing the last loaded list; sites can't be deleted until it reloads." : ""}
+                </>
+              }
+              onRetry={retry}
+              isRetrying={sitesQuery.isFetching || projectsQuery.isFetching}
+            />
           ) : null}
           <div className="overflow-auto rounded-xl border-2 border-(--color-secondary-soft) p-2">
             <Table>
@@ -217,11 +230,11 @@ export default function JiraProjects() {
           site={siteToDelete}
           projects={siteGroup?.projects ?? []}
           projectsBlockedReason={
-            canDeleteSites
+            canDeleteSites && siteGroup
               ? null
-              : projectsQuery.isError
-                ? "The site's project list couldn't be loaded, so what this would delete is unknown. Retry loading the list first."
-                : "Loading the site's projects…"
+              : loadError || !siteGroup
+                ? "Close this dialog and reload the site and project lists before deleting."
+                : "Refreshing the site's projects…"
           }
           onClose={() => setSiteToDelete(null)}
           onDeleted={() => {
@@ -329,52 +342,109 @@ function ProjectDetail({
   const removeMutation = useRemoveJiraProjectDataMutation();
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
-  if (dataQuery.isPending) {
+  const hasData = dataQuery.data !== undefined;
+  const destructiveBlockedReason = resolveDestructiveBlockReason({
+    isError: dataQuery.isError,
+    isFetching: dataQuery.isFetching,
+    hasData,
+  });
+
+  if (!hasData && dataQuery.isPending) {
     return (
       <div className="h-24">
         <Loader />
       </div>
     );
   }
-  if (dataQuery.isError) {
+  if (!hasData && dataQuery.isError) {
     return (
-      <p className="text-sm text-(--color-red)">
-        {getQueryErrorMessage(dataQuery.error, "Failed to load the project's data.")}
-      </p>
+      <InlineErrorAlert
+        className="self-start rounded-xl p-4"
+        message={getQueryErrorMessage(
+          dataQuery.error,
+          "Failed to load the project's data.",
+        )}
+        onRetry={() => void dataQuery.refetch()}
+        isRetrying={dataQuery.isFetching}
+      />
     );
   }
+  if (!dataQuery.data) return null;
 
   const { project: info, parts } = dataQuery.data;
+  const projectLabel = `${info.key} (${hostOf(info)})`;
 
   async function handleRemove(part: DataPart) {
-    if (!confirmRemovePart(part, info.key, "issues of other projects")) return;
+    if (destructiveBlockedReason) return;
+    const cascadeNote =
+      part.key === "issues"
+        ? "Removing Jira issues also removes every other collected part of this project (comments, changelog, worklogs, issue links, sprints, and linked commits)."
+        : undefined;
+    if (
+      !confirmRemovePart(
+        part,
+        projectLabel,
+        "issues of other projects",
+        cascadeNote,
+      )
+    ) {
+      return;
+    }
     try {
       await removeMutation.mutateAsync({ project, key: part.key });
       toast.success(undefined, {
-        description: `Removed "${part.label}" from ${info.key}.`,
+        description: `Removed ${platformLabel(part.platform)} "${part.label}" from ${projectLabel}.`,
       });
     } catch (error) {
       toast.error(undefined, {
-        description: getQueryErrorMessage(error, `Couldn't remove "${part.label}".`),
+        description: getQueryErrorMessage(
+          error,
+          `Couldn't remove ${platformLabel(part.platform)} "${part.label}".`,
+        ),
       });
     }
   }
 
   return (
-    <section className="space-y-3 self-start" aria-label={`Data of ${info.key}`}>
+    <section
+      className="space-y-3 self-start"
+      aria-label={`Data of ${projectLabel}`}
+    >
+      {dataQuery.isError ? (
+        <InlineErrorAlert
+          message={`${getQueryErrorMessage(
+            dataQuery.error,
+            "Failed to refresh the project's data.",
+          )} Showing the last loaded data; destructive actions are disabled until it reloads.`}
+          onRetry={() => void dataQuery.refetch()}
+          isRetrying={dataQuery.isFetching}
+        />
+      ) : null}
+
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border-2 border-(--color-secondary-soft) p-4">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-lg font-bold wrap-break-word">
-            {info.key} · {info.name}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-bold wrap-break-word">
+              {info.key} · {info.name}
+            </h2>
+            {dataQuery.isFetching && !dataQuery.isError ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="text-xs text-(--color-secondary-muted)"
+              >
+                Refreshing…
+              </span>
+            ) : null}
+          </div>
           <a
             href={`${info.base_url}/browse/${encodeURIComponent(info.key)}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm text-(--color-secondary-muted) hover:underline"
+            className="inline-flex items-center gap-1 text-sm break-all text-(--color-secondary-muted) hover:underline"
           >
             {hostOf(info)}
-            <ExternalLink className="size-3.5" aria-hidden="true" />
+            <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
           </a>
           <p className="text-xs text-(--color-secondary-muted)">
             First collected <FormatDateItem value={info.first_mined_at} />
@@ -384,16 +454,18 @@ function ProjectDetail({
           fullWidth={false}
           text="Delete project"
           icon={<Trash2 />}
-          disabled={removeMutation.isPending}
+          title={destructiveBlockedReason ?? "Delete project"}
+          disabled={removeMutation.isPending || Boolean(destructiveBlockedReason)}
           onClick={() => setIsDeleteOpen(true)}
         />
       </div>
 
       <DataPartsTable
         parts={parts}
-        entityName={info.key}
+        entityName={projectLabel}
         sharedTitle="Also had by issues of other projects; removing keeps them for those"
         isRemovePending={removeMutation.isPending}
+        removeDisabledReason={destructiveBlockedReason}
         onRemove={(part) => void handleRemove(part)}
       />
       <p className="text-xs text-(--color-secondary-muted)">
@@ -405,6 +477,7 @@ function ProjectDetail({
       <DeleteProjectModal
         open={isDeleteOpen}
         data={dataQuery.data}
+        blockedReason={destructiveBlockedReason}
         onClose={() => setIsDeleteOpen(false)}
         onDeleted={onDeleted}
       />
@@ -415,11 +488,13 @@ function ProjectDetail({
 function DeleteProjectModal({
   open,
   data,
+  blockedReason,
   onClose,
   onDeleted,
 }: {
   open: boolean;
   data: JiraProjectData;
+  blockedReason: string | null;
   onClose: () => void;
   onDeleted: () => void;
 }) {
@@ -446,11 +521,15 @@ function DeleteProjectModal({
       subtitle={`${project.key} · ${project.name} (${hostOf(project)})`}
       warning={
         collected.length > 0
-          ? `This deletes the project and everything collected for it: ${collected
-              .map((p) => `${p.label} (${formatCount(p.item_count)})`)
+          ? `This deletes ${project.key} (${hostOf(project)}) and everything collected for it: ${collected
+              .map(
+                (p) =>
+                  `${platformLabel(p.platform)} ${p.label} (${formatCount(p.item_count)})`,
+              )
               .join(", ")}. Links and sprints that issues of other projects also have are kept for them, and users stay with the site. It can't be undone.`
-          : "Nothing but the project's details was collected. Deleting it removes them. It can't be undone."
+          : `Nothing but the project's details was collected for ${project.key} (${hostOf(project)}). Deleting it removes them. It can't be undone.`
       }
+      blockedReason={blockedReason}
       confirmValue={project.key}
       inputId="delete-jira-project-confirm"
       submitText="Delete project"
@@ -498,11 +577,13 @@ function DeleteSiteModal({
   }
 
   const users =
-    usersQuery.data === undefined
-      ? "all of its users"
-      : usersQuery.data === 1
-        ? "1 user"
-        : `${formatCount(usersQuery.data)} users`;
+    usersQuery.isError
+      ? "all of its users (user count unavailable)"
+      : usersQuery.isFetching || usersQuery.data === undefined
+        ? "all of its users (loading count…)"
+        : usersQuery.data === 1
+          ? "1 user"
+          : `${formatCount(usersQuery.data)} users`;
   const projectList =
     projects.length === 0
       ? "no projects"

@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { parseGithubUrl, parseJiraUrl } from "./parseCollectUrl";
+import {
+  parseGithubRepositoryInput,
+  parseGithubUrl,
+  parseJiraUrl,
+} from "./parseCollectUrl";
 
 // ── parseGithubUrl ────────────────────────────────────────────────────────────
 
 describe("parseGithubUrl", () => {
   it("returns owner/repo from a plain repo URL", () => {
     expect(parseGithubUrl("https://github.com/facebook/react")).toBe(
+      "facebook/react",
+    );
+  });
+  it("supports www.github.com and HTTP URLs", () => {
+    expect(parseGithubUrl("https://www.github.com/facebook/react")).toBe(
+      "facebook/react",
+    );
+    expect(parseGithubUrl("http://github.com/facebook/react")).toBe(
       "facebook/react",
     );
   });
@@ -28,23 +40,42 @@ describe("parseGithubUrl", () => {
     expect(parseGithubUrl("github.com/facebook/react/issues/1")).toBe(
       "facebook/react",
     );
+    expect(parseGithubUrl("www.github.com/facebook/react")).toBe(
+      "facebook/react",
+    );
   });
   it("returns null for plain owner/repo text", () => {
     expect(parseGithubUrl("facebook/react")).toBeNull();
   });
-  it("returns null for non-GitHub URLs", () => {
+  it("returns null for non-GitHub URLs and lookalike domains", () => {
     expect(parseGithubUrl("https://gitlab.com/facebook/react")).toBeNull();
+    expect(parseGithubUrl("https://notgithub.com/owner/repo")).toBeNull();
+    expect(parseGithubUrl("notgithub.com/owner/repo")).toBeNull();
+    expect(parseGithubUrl("https://evil-github.com/owner/repo")).toBeNull();
+    expect(parseGithubUrl("https://github.com.evil.com/owner/repo")).toBeNull();
+  });
+  it("returns null for unsupported GitHub subdomains", () => {
+    expect(parseGithubUrl("https://gist.github.com/owner/repo")).toBeNull();
+    expect(parseGithubUrl("https://api.github.com/repos/owner/repo")).toBeNull();
+    expect(
+      parseGithubUrl("https://raw.githubusercontent.com/owner/repo/main/a"),
+    ).toBeNull();
   });
   it("returns null for empty string", () => {
     expect(parseGithubUrl("")).toBeNull();
   });
-  it("strips .git suffix from clone URLs", () => {
+  it("strips .git suffix from HTTPS and SSH clone URLs", () => {
     expect(parseGithubUrl("https://github.com/owner/repo.git")).toBe(
       "owner/repo",
     );
+    expect(parseGithubUrl("git@github.com:owner/repo.git")).toBe("owner/repo");
+    expect(parseGithubUrl("ssh://git@github.com/owner/repo.git")).toBe(
+      "owner/repo",
+    );
   });
-  it("returns null for SSH clone URL", () => {
-    expect(parseGithubUrl("git@github.com:owner/repo.git")).toBeNull();
+  it("rejects SSH clone URLs for unrelated hosts", () => {
+    expect(parseGithubUrl("git@notgithub.com:owner/repo.git")).toBeNull();
+    expect(parseGithubUrl("ssh://git@notgithub.com/owner/repo.git")).toBeNull();
   });
   it("returns null for owner-only URL (no repo segment)", () => {
     expect(parseGithubUrl("https://github.com/owner")).toBeNull();
@@ -63,6 +94,34 @@ describe("parseGithubUrl", () => {
     expect(parseGithubUrl("  https://github.com/owner/repo  ")).toBe(
       "owner/repo",
     );
+  });
+});
+
+// ── parseGithubRepositoryInput ────────────────────────────────────────────────
+
+describe("parseGithubRepositoryInput", () => {
+  it("accepts plain owner/repo and valid GitHub URLs", () => {
+    expect(parseGithubRepositoryInput("facebook/react")).toBe("facebook/react");
+    expect(parseGithubRepositoryInput("owner/my.repo_1")).toBe(
+      "owner/my.repo_1",
+    );
+    expect(parseGithubRepositoryInput("https://github.com/spf13/cobra")).toBe(
+      "spf13/cobra",
+    );
+    expect(parseGithubRepositoryInput("git@github.com:spf13/cobra.git")).toBe(
+      "spf13/cobra",
+    );
+  });
+
+  it("never falls back to manual owner/repo for invalid URLs or domains", () => {
+    expect(
+      parseGithubRepositoryInput("https://notgithub.com/owner/repo"),
+    ).toBeNull();
+    expect(parseGithubRepositoryInput("notgithub.com/owner/repo")).toBeNull();
+    expect(parseGithubRepositoryInput("notgithub.com/repo")).toBeNull();
+    expect(parseGithubRepositoryInput("https://gist.github.com/a/b")).toBeNull();
+    expect(parseGithubRepositoryInput("git@gitlab.com:a/b.git")).toBeNull();
+    expect(parseGithubRepositoryInput("owner/..")).toBeNull();
   });
 });
 

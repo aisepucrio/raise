@@ -98,7 +98,7 @@ which git ignores.
 
 | Command | What it does |
 |---|---|
-| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`; the GitHub tests use `httptest`. |
+| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`. Set `TEST_DATABASE_URL` to a separate migrated PostgreSQL database without workers to also test concurrent collection and deletion. The GitHub tests use `httptest`. |
 | `make lint` | golangci-lint, including the **depguard import rules** from architecture.md §3 |
 | `make generate` | Regenerate sqlc code after editing a `query.sql` file or a migration |
 | `make build` | Build `api`, `worker` and `raisectl` into `./bin/` |

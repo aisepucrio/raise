@@ -50,20 +50,33 @@ export function getOverviewSidebarGridRowsStyle(
 export type DashboardCardPick = {
   dashboard: Dashboard | undefined;
   key: string;
-  // Overrides the API's label.
+  // Human-readable fallback label shown while loading or when a request fails.
   title?: string;
+  // Per-platform status so one failing platform doesn't mask another's metrics.
+  isLoading?: boolean;
+  isError?: boolean;
 };
 
+// Converts snake_case API keys into readable fallback labels so raw field
+// names are never shown to users.
+export function formatFallbackCardLabel(key: string): string {
+  const spaced = key.replace(/_/g, " ").trim();
+  if (!spaced) return key;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 // Formats picked cards for `OverviewStatsSection`, keeping the API's labels.
-// A missing card or a null value shows "-"; pending queries show "...".
+// Distinguishes loading ("..."), request failure ("Error"), unavailable
+// values ("-"), and successful zeros ("0").
 export function buildDashboardCardItems(
   picks: readonly DashboardCardPick[],
   isLoading: boolean,
   locale = "en-US",
 ) {
-  return picks.map(({ dashboard, key, title }) => {
+  return picks.map(({ dashboard, key, title, isLoading: pickLoading, isError }) => {
     const card = dashboard?.cards.find((c) => c.key === key);
     const value = card?.value;
+    const loading = pickLoading ?? isLoading;
     let number: string;
     if (card?.type === "timestamp" && typeof value === "string") {
       number = new Date(value).toLocaleDateString(locale);
@@ -71,10 +84,17 @@ export function buildDashboardCardItems(
       number = new Intl.NumberFormat(locale).format(value);
     } else if (typeof value === "string") {
       number = value;
+    } else if (isError && !dashboard) {
+      number = "Error";
+    } else if (loading && !dashboard) {
+      number = "...";
     } else {
-      number = isLoading && !dashboard ? "..." : "-";
+      number = "-";
     }
-    return { title: title ?? card?.label ?? key, number };
+    return {
+      title: card?.label ?? title ?? formatFallbackCardLabel(key),
+      number,
+    };
   });
 }
 

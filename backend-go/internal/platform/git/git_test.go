@@ -3,6 +3,9 @@ package git
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +14,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"raise/internal/apperr"
+	"raise/internal/jobkit"
+	"raise/internal/platform"
 )
 
 // ---- logparse.go ----
@@ -335,5 +347,211 @@ func TestDatasetsAreValid(t *testing.T) {
 		if err := d.Validate(); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// ---- platform.go / store.go ----
+
+func TestSortedUniqueStrings(t *testing.T) {
+	got := sortedUniqueStrings([]string{
+		"https://github.com/org/b",
+		"https://github.com/org/a",
+		"https://github.com/org/b",
+	})
+	want := []string{"https://github.com/org/a", "https://github.com/org/b"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("sortedUniqueStrings = %v, want %v", got, want)
+	}
+	if sortedUniqueStrings(nil) != nil {
+		t.Fatalf("sortedUniqueStrings(nil) should be nil")
+	}
+}
+
+// TestDeleteAndStartCollectionSerialize verifies against PostgreSQL that
+// StartCollection and DeleteRepository / DeleteRepositoryData serialize on
+// repoLockScope, so a deletion never runs between the idle check and a
+// concurrent collection's job enqueue. Set TEST_DATABASE_URL to run it.
+func TestDeleteAndStartCollectionSerialize(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	riverClient, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	p := New(platform.Deps{DB: pool}, Config{MirrorDir: t.TempDir()})
+	rawURL := fmt.Sprintf("https://github.com/raise-test/race-%d", time.Now().UnixNano())
+	repo, err := p.Register(ctx, rawURL)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	cleanup := func(query string, arg any) {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := pool.Exec(ctx, query, arg); err != nil {
+				t.Errorf("cleanup %s: %v", query, err)
+			}
+		})
+	}
+	cleanup("DELETE FROM repositories WHERE id = $1", repo.ID)
+	var collectionID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO collections (platform, parameters, status)
+		VALUES ('git', '{}'::jsonb, 'running') RETURNING id`).Scan(&collectionID); err != nil {
+		t.Fatalf("insert collection: %v", err)
+	}
+	enq := jobkit.NewEnqueuer(riverClient, collectionID)
+	cleanup("DELETE FROM collections WHERE id = $1", collectionID)
+	cleanup("DELETE FROM river_job WHERE args @> $1::jsonb", fmt.Sprintf(`{"repository_id":%d}`, repo.ID))
+
+	rollback := func(tx pgx.Tx) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			t.Errorf("rollback: %v", err)
+		}
+	}
+
+	// Registration must use exactly the URL that was locked. A second
+	// normalization would strip another suffix or decode the path again.
+	t.Run("canonical URLs", func(t *testing.T) {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rollback(tx)
+		urls := []string{rawURL + ".git.git", rawURL + "%252Fencoded"}
+		repos, err := p.collectionRepositories(ctx, tx, p.q.WithTx(tx), CollectParams{URLs: urls})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(repos) != 2 || repos[0].URL != rawURL+".git" || repos[1].URL != rawURL+"%2Fencoded" {
+			t.Fatalf("unexpected repositories: %+v", repos)
+		}
+	})
+
+	await := func(done <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	waitForAdvisoryWaiters := func(want int, early ...<-chan error) {
+		t.Helper()
+		const q = `SELECT count(*) FROM pg_locks
+			WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			  AND locktype = 'advisory' AND NOT granted`
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			for _, ch := range early {
+				select {
+				case err := <-ch:
+					t.Fatalf("concurrent operation returned before lock holder committed: %v", err)
+				default:
+				}
+			}
+			var waiting int
+			if err := pool.QueryRow(ctx, q).Scan(&waiting); err != nil {
+				t.Fatalf("query pg_locks: %v", err)
+			}
+			if waiting >= want {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %d advisory lock waiter(s) (saw %d): %v", want, waiting, ctx.Err())
+			}
+		}
+	}
+
+	// 1. Hold StartCollection open before commit; both DeleteRepository and
+	// DeleteRepositoryData must block on repoLockScope and then return
+	// ErrConflict once StartCollection commits its job.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer rollback(tx)
+	params, err := json.Marshal(CollectParams{RepositoryID: repo.ID, Commits: true})
+	if err != nil {
+		t.Fatalf("marshal params: %v", err)
+	}
+	if err := p.StartCollection(ctx, tx, enq, params); err != nil {
+		t.Fatalf("StartCollection: %v", err)
+	}
+
+	delRepoErr := make(chan error, 1)
+	go func() {
+		delRepoErr <- p.DeleteRepository(ctx, repo.ID)
+	}()
+	delPartErr := make(chan error, 1)
+	go func() {
+		_, err := p.DeleteRepositoryData(ctx, repo.ID, ID, CommitDataKey)
+		delPartErr <- err
+	}()
+
+	// Both deletions must block on repoLockScope while StartCollection's tx holds it.
+	waitForAdvisoryWaiters(2, delRepoErr, delPartErr)
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit StartCollection: %v", err)
+	}
+	if err := await(delRepoErr); !errors.Is(err, apperr.ErrConflict) {
+		t.Fatalf("DeleteRepository err = %v, want ErrConflict", err)
+	}
+	if err := await(delPartErr); !errors.Is(err, apperr.ErrConflict) {
+		t.Fatalf("DeleteRepositoryData err = %v, want ErrConflict", err)
+	}
+
+	// Clean up the queued job so deletion can succeed.
+	if _, err := pool.Exec(ctx, `DELETE FROM river_job WHERE args @> $1::jsonb`,
+		fmt.Sprintf(`{"repository_id":%d}`, repo.ID)); err != nil {
+		t.Fatalf("cleanup river_job: %v", err)
+	}
+
+	// 2. Hold an exclusive repoLockScope while deleting the repository; a
+	// concurrent StartCollection by repository_id must wait and then fail
+	// with ErrNotFound once the deletion commits.
+	delTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin delTx: %v", err)
+	}
+	defer rollback(delTx)
+	if err := jobkit.LockScope(ctx, delTx, repoLockScope, repo.URL, true); err != nil {
+		t.Fatalf("LockScope: %v", err)
+	}
+	if _, err := p.q.WithTx(delTx).DeleteRepository(ctx, repo.ID); err != nil {
+		t.Fatalf("DeleteRepository in tx: %v", err)
+	}
+
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- pgx.BeginFunc(ctx, pool, func(stx pgx.Tx) error {
+			return p.StartCollection(ctx, stx, enq, params)
+		})
+	}()
+
+	// StartCollection must block on repoLockScope until delTx commits.
+	waitForAdvisoryWaiters(1, startErr)
+
+	if err := delTx.Commit(ctx); err != nil {
+		t.Fatalf("commit delTx: %v", err)
+	}
+	if err := await(startErr); !errors.Is(err, apperr.ErrNotFound) {
+		t.Fatalf("StartCollection err = %v, want ErrNotFound", err)
 	}
 }

@@ -533,7 +533,12 @@ with what is nested in it. Everything runs in one transaction.
 - **Running jobs.** Deleting data under a job that writes it would race, so
   both endpoints answer 409 while any job whose args contain the
   repository's `repository_id` is queued or running
-  (`jobkit.UnfinishedJobs`, a JSON containment query on `river_job`).
+  (`jobkit.UnfinishedJobs`, a JSON containment query on `river_job`). That
+  check and the deletion run in one transaction holding the repository's
+  advisory lock exclusively (`jobkit.LockScope` on the canonical URL,
+  `git_repository`), which `StartCollection` takes shared (in sorted URL
+  order, before upserting any repository row), so a collection can't enqueue
+  jobs between the idle check and the deletion.
 - **Jira** removes sites, projects and project parts the same way, with the
   same `platform.DataPart` shape (§4.4).
 
@@ -1010,11 +1015,6 @@ TODO, in rough priority order:
   Python miner using the plan → page pattern.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Close the race in removing repository data (§5.4): a collection can
-  enqueue jobs between the idle check and the deletion. Jira serialises the
-  two with `jobkit.LockScope`; git needs a lock order that fits
-  `UpsertRepository`, which locks the repository row before the collection
-  knows its ID.
 - Frontend: the GitHub and Jira screens, login, user management, credential
   management, password change and the collections (Jobs) screen use this API,
   served from one origin (Vite's dev proxy, or nginx). Still to do there:

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import {
   PreviewCellModal,
   PreviewHeader,
@@ -12,6 +13,7 @@ import { StartEndDateFilter } from "@/components/start-end-datefilter";
 import { toast } from "@/components/toast";
 import {
   buildDatasetExportUrl,
+  getQueryErrorMessage,
   mergeDateRanges,
   useDashboardDateRangeQuery,
   useDashboardQuery,
@@ -24,9 +26,9 @@ import {
 import { buildSelectOptions } from "@/sources/shared/AllShared";
 import {
   isPreviewSortInvalid,
+  resolvePreviewExportState,
   resolvePreviewOrdering,
   resolvePreviewTableState,
-  showPreviewErrorToast,
   togglePreviewSortState,
 } from "@/sources/shared/PreviewShared";
 
@@ -63,9 +65,16 @@ export type DatasetPreviewProps = {
   loadErrorMessage: string;
 };
 
+type PaginationState = {
+  signature: string;
+  page: number;
+  cursors: (string | undefined)[];
+};
+
 // A page of one dataset (backend-go architecture.md §9.2). Which filters
 // apply comes from the dataset catalogue: the entity filter needs the columns
-// `entityFilter.appliesTo` asks for, the date filter a time column.
+// `entityFilter.appliesTo` asks for, the date filter a time column, and search
+// at least one searchable column.
 export function DatasetPreview({
   idPrefix,
   platform,
@@ -81,11 +90,9 @@ export function DatasetPreview({
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [search, setSearch] = useState("");
+  const [isSearchPending, setIsSearchPending] = useState(false);
 
-  // Pagination and sorting. Pages are keyset-paginated: cursors[n] fetches
-  // page n + 1, and is known once page n has loaded, so pages open in order.
-  const [currentPage, setCurrentPage] = useState(1);
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  // Sorting and page size.
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [sortState, setSortState] = useState<PreviewSortState>(null);
 
@@ -101,20 +108,29 @@ export function DatasetPreview({
 
   const catalogueQuery = useDatasetCatalogueQuery(platform);
   const datasetInfo = catalogueQuery.data?.find((d) => d.name === dataset);
+  const isDatasetMissing = catalogueQuery.isSuccess && !datasetInfo;
+
   const columnInfo = useMemo(
     () => new Map(datasetInfo?.columns.map((c) => [c.name, c]) ?? []),
     [datasetInfo],
   );
+  const searchableColumns = useMemo(
+    () =>
+      (datasetInfo?.columns ?? [])
+        .filter((c) => c.searchable)
+        .map((c) => c.name),
+    [datasetInfo],
+  );
   const hasEntityFilter = entityFilter.appliesTo(columnInfo);
   const hasDateFilter = Boolean(datasetInfo?.time_column);
+  const hasSearch = searchableColumns.length > 0;
 
   // Entities (repositories, projects) the platform's dashboard can be
   // scoped to.
-  const { data: dashboardData, isPending: isEntityListPending } =
-    useDashboardQuery(platform);
+  const entityCatalogQuery = useDashboardQuery(platform);
   const entityOptions = useMemo(
-    () => buildSelectOptions(dashboardData?.entities),
-    [dashboardData?.entities],
+    () => buildSelectOptions(entityCatalogQuery.data?.entities),
+    [entityCatalogQuery.data?.entities],
   );
 
   // The dashboard's date range bounds the date picker, where it describes
@@ -132,19 +148,49 @@ export function DatasetPreview({
   );
 
   const sort = useMemo(() => resolvePreviewOrdering(sortState), [sortState]);
+  const effectiveSearch = hasSearch ? search : "";
 
-  // When filters change, return to the first page; cursors only hold for
-  // the filters, sort and page size they were made with.
-  useEffect(() => {
-    setCurrentPage(1);
-    setCursors([undefined]);
-  }, [selectedSourceId, startDate, endDate, search, sort, rowsPerPage]);
+  // Key pagination state by the active query signature so filter, sort or
+  // page-size changes reset to page 1 synchronously on the same render and
+  // never send a request combining new filters with an obsolete cursor.
+  const filterSignature = JSON.stringify([
+    selectedSourceId,
+    startDate,
+    endDate,
+    effectiveSearch,
+    sort ?? "",
+    rowsPerPage,
+  ]);
+  const [pagination, setPagination] = useState<PaginationState>(() => ({
+    signature: filterSignature,
+    page: 1,
+    cursors: [undefined],
+  }));
+  const currentPage =
+    pagination.signature === filterSignature ? pagination.page : 1;
+  const cursors =
+    pagination.signature === filterSignature ? pagination.cursors : [undefined];
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      setPagination((current) => {
+        const baseCursors =
+          current.signature === filterSignature ? current.cursors : [undefined];
+        return {
+          signature: filterSignature,
+          page: nextPage,
+          cursors: baseCursors,
+        };
+      });
+    },
+    [filterSignature],
+  );
 
   // Filters shared by the preview and the export, so an export is the
   // currently filtered table.
   const filters = useMemo<DatasetFilters>(
     () => ({
-      ...(search ? { search } : {}),
+      ...(effectiveSearch ? { search: effectiveSearch } : {}),
       ...(sort ? { sort } : {}),
       // The date inputs are inclusive; the API's until is exclusive, and
       // accepts YYYY-MM-DD as midnight UTC.
@@ -155,7 +201,7 @@ export function DatasetPreview({
         : {}),
     }),
     [
-      search,
+      effectiveSearch,
       sort,
       hasDateFilter,
       startDate,
@@ -189,25 +235,63 @@ export function DatasetPreview({
   const totalItems = previewQuery.data?.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalItems / rowsPerPage));
 
-  // Records the cursor of the page after the current one.
-  const nextCursor = previewQuery.isPlaceholderData
-    ? undefined
-    : previewQuery.data?.next_cursor;
+  // Persist the reset whenever filterSignature changes so returning to a
+  // previous filter (e.g. clearing a search) never restores an obsolete page.
   useEffect(() => {
-    if (!nextCursor) return;
-    setCursors((current) =>
-      current[currentPage] === nextCursor
+    setPagination((current) =>
+      current.signature === filterSignature
         ? current
-        : [...current.slice(0, currentPage), nextCursor],
+        : { signature: filterSignature, page: 1, cursors: [undefined] },
     );
-  }, [nextCursor, currentPage]);
+  }, [filterSignature]);
 
-  // Prevents an invalid page when the total changes. Only pages whose
-  // cursor is known can be opened.
+  // Records (or trims) the cursor of the page after the current one for
+  // settled responses matching the current filter signature.
+  const isSettledPreview =
+    previewQuery.isSuccess && !previewQuery.isPlaceholderData;
+  const nextCursor = isSettledPreview
+    ? previewQuery.data?.next_cursor
+    : undefined;
   useEffect(() => {
+    if (!isSettledPreview) return;
+    setPagination((current) => {
+      const baseCursors =
+        current.signature === filterSignature ? current.cursors : [undefined];
+      const basePage =
+        current.signature === filterSignature ? current.page : 1;
+      const nextCursors = nextCursor
+        ? [...baseCursors.slice(0, basePage), nextCursor]
+        : baseCursors.slice(0, basePage);
+      if (
+        current.signature === filterSignature &&
+        current.page === basePage &&
+        current.cursors.length === nextCursors.length &&
+        current.cursors.every((c, i) => c === nextCursors[i])
+      ) {
+        return current;
+      }
+      return {
+        signature: filterSignature,
+        page: basePage,
+        cursors: nextCursors,
+      };
+    });
+  }, [isSettledPreview, nextCursor, filterSignature]);
+
+  // Prevents an invalid page when the total shrinks on a successful response.
+  // Never reset pagination based on a failed or placeholder response.
+  useEffect(() => {
+    if (!previewQuery.isSuccess || previewQuery.isPlaceholderData) return;
     if (currentPage <= totalPages) return;
-    setCurrentPage(Math.min(totalPages, cursors.length));
-  }, [currentPage, totalPages, cursors.length]);
+    handlePageChange(Math.min(totalPages, cursors.length));
+  }, [
+    previewQuery.isSuccess,
+    previewQuery.isPlaceholderData,
+    currentPage,
+    totalPages,
+    cursors.length,
+    handlePageChange,
+  ]);
 
   // Derives visible columns and table configuration from row data.
   const { columns, visibleColumns, tableColumns } = useMemo(
@@ -221,12 +305,55 @@ export function DatasetPreview({
     setSortState(null);
   }, [sortState, columns, hiddenColumns]);
 
-  // Displays preview errors.
-  const loadError = previewQuery.error ?? catalogueQuery.error;
-  useEffect(() => {
-    if (!loadError) return;
-    showPreviewErrorToast(loadError, loadErrorMessage);
-  }, [loadError, loadErrorMessage]);
+  const isColumnSortable = useCallback(
+    (column: string) => columnInfo.get(column)?.sortable !== false,
+    [columnInfo],
+  );
+
+  // Persistent inline error distinguishing catalogue failure, missing dataset,
+  // and dataset preview failure.
+  const tableErrorMessage = catalogueQuery.isError
+    ? getQueryErrorMessage(
+        catalogueQuery.error,
+        "Failed to load dataset definitions.",
+      )
+    : isDatasetMissing
+      ? `Dataset "${dataset}" is not available on this platform.`
+      : previewQuery.isError
+        ? getQueryErrorMessage(previewQuery.error, loadErrorMessage)
+        : null;
+
+  const handleRetryTable = useCallback(() => {
+    if (catalogueQuery.isError || isDatasetMissing) {
+      void catalogueQuery.refetch();
+      return;
+    }
+    if (previewQuery.isError) {
+      void previewQuery.refetch();
+    }
+  }, [catalogueQuery, isDatasetMissing, previewQuery]);
+
+  const isTablePending =
+    catalogueQuery.isPending ||
+    (Boolean(datasetInfo) && previewQuery.isPending);
+
+  const isUpdating =
+    !isTablePending &&
+    ((hasSearch && isSearchPending) ||
+      previewQuery.isFetching ||
+      previewQuery.isPlaceholderData);
+
+  const exportState = resolvePreviewExportState({
+    isCatalogueError: catalogueQuery.isError,
+    isCataloguePending: catalogueQuery.isPending,
+    isDatasetMissing,
+    isSearchPending: hasSearch && isSearchPending,
+    isPreviewPending: previewQuery.isPending,
+    isPreviewFetching: previewQuery.isFetching,
+    isPlaceholderData: previewQuery.isPlaceholderData,
+    isPreviewError: previewQuery.isError,
+    rowCount: previewQuery.data?.count,
+  });
 
   // The filters the export applies, in words, for the export dialog.
   const appliedFilters = useMemo(() => {
@@ -247,7 +374,7 @@ export function DatasetPreview({
             : `${column} until ${endDate}`,
       );
     }
-    if (search) out.push(`Search: "${search}"`);
+    if (effectiveSearch) out.push(`Search: "${effectiveSearch}"`);
     if (sortState) {
       out.push(
         `Sorted by ${sortState.field}, ${sortState.direction === "asc" ? "ascending" : "descending"}`,
@@ -263,12 +390,13 @@ export function DatasetPreview({
     startDate,
     endDate,
     datasetInfo?.time_column,
-    search,
+    effectiveSearch,
     sortState,
   ]);
 
   // Exports stream from the API as an attachment; a link downloads them.
   function handleConfirmExport() {
+    if (!exportState.canExport) return;
     const link = document.createElement("a");
     link.href = buildDatasetExportUrl(
       platform,
@@ -283,14 +411,9 @@ export function DatasetPreview({
     setIsExportModalOpen(false);
   }
 
-  // Toggles ascending/descending sort for the clicked column. Long text and
-  // JSON columns can't be sorted.
+  // Toggles ascending/descending sort for sortable columns.
   function handleSort(field: string) {
-    if (!field) return;
-    if (columnInfo.get(field)?.sortable === false) {
-      toast.info(undefined, { description: `"${field}" can't be sorted.` });
-      return;
-    }
+    if (!field || !isColumnSortable(field)) return;
     setSortState((currentSortState) =>
       togglePreviewSortState(currentSortState, field),
     );
@@ -302,30 +425,56 @@ export function DatasetPreview({
     setIsCellModalOpen(true);
   }
 
+  const searchPlaceholder =
+    searchableColumns.length > 0 && searchableColumns.length <= 3
+      ? `Search ${searchableColumns.join(", ")}…`
+      : "Search…";
+  const searchTitle =
+    searchableColumns.length > 0
+      ? `Searches: ${searchableColumns.join(", ")}`
+      : undefined;
+
   return (
     <PreviewWrapper>
       {/* Fixed header with global actions and source filters. */}
       <PreviewHeader
         idPrefix={idPrefix}
         onSearchChange={setSearch}
+        onSearchPendingChange={setIsSearchPending}
+        showSearch={hasSearch}
+        searchPlaceholder={searchPlaceholder}
+        searchTitle={searchTitle}
         columns={columns}
         hiddenColumns={hiddenColumns}
         onHiddenColumnsChange={setHiddenColumns}
         onExport={() => setIsExportModalOpen(true)}
         isExportPending={false}
+        isExportDisabled={!exportState.canExport}
+        exportDisabledReason={exportState.blockedReason}
+        isUpdating={isUpdating}
       >
         {hasEntityFilter ? (
-          <SourceSelectFilter
-            id={`${idPrefix}-source`}
-            label={entityFilter.label}
-            value={selectedSourceId}
-            onChange={setSelectedSourceId}
-            options={entityOptions}
-            allOptionLabel={entityFilter.allOptionLabel}
-            isOptionsPending={isEntityListPending}
-            wrapperClassName="min-w-0 flex-1 xl:min-w-44"
-            className="font-semibold"
-          />
+          <div className="flex min-w-0 flex-1 flex-col gap-1 xl:min-w-44">
+            <SourceSelectFilter
+              id={`${idPrefix}-source`}
+              label={entityFilter.label}
+              value={selectedSourceId}
+              onChange={setSelectedSourceId}
+              options={entityOptions}
+              allOptionLabel={entityFilter.allOptionLabel}
+              isOptionsPending={entityCatalogQuery.isPending}
+              wrapperClassName="min-w-0 flex-1"
+              className="font-semibold"
+            />
+            {entityCatalogQuery.isError ? (
+              <InlineErrorAlert
+                variant="inline"
+                message={`Couldn't load ${entityFilter.label.toLowerCase()} list.`}
+                onRetry={() => void entityCatalogQuery.refetch()}
+                isRetrying={entityCatalogQuery.isFetching}
+              />
+            ) : null}
+          </div>
         ) : null}
 
         {hasDateFilter ? (
@@ -350,15 +499,19 @@ export function DatasetPreview({
         tableColumns={tableColumns}
         sortState={sortState}
         onSort={handleSort}
+        isColumnSortable={isColumnSortable}
         onOpenCellPreview={handleOpenCellPreview}
-        isTablePending={previewQuery.isPending}
+        isTablePending={isTablePending}
+        errorMessage={tableErrorMessage}
+        onRetry={handleRetryTable}
+        isRetrying={catalogueQuery.isFetching || previewQuery.isFetching}
         emptyStateMessage={emptyStateMessage}
         currentPage={currentPage}
         rowsPerPage={rowsPerPage}
         totalItems={totalItems}
         maxReachablePage={cursors.length}
         itemsLabel={itemsLabel}
-        onPageChange={setCurrentPage}
+        onPageChange={handlePageChange}
         onRowsPerPageChange={setRowsPerPage}
       />
 
@@ -375,7 +528,8 @@ export function DatasetPreview({
         onChangeFormat={setSelectedFormat}
         onClose={() => setIsExportModalOpen(false)}
         onConfirm={handleConfirmExport}
-        rowCount={previewQuery.data?.count}
+        blockedReason={exportState.blockedReason}
+        rowCount={exportState.canExport ? previewQuery.data?.count : undefined}
         appliedFilters={appliedFilters}
       />
     </PreviewWrapper>

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Trash2 } from "lucide-react";
 
 import { Button } from "@/components/button";
@@ -32,20 +32,53 @@ export function platformLabel(platform: string) {
   return PLATFORM_LABELS[platform] ?? platform;
 }
 
+// Builds the confirmation text for removing one data part.
+export function buildRemovePartMessage(
+  part: DataPart,
+  entityName: string,
+  sharedWith: string,
+  cascadeNote?: string,
+) {
+  const details = cascadeNote ?? part.description;
+  const kept =
+    part.shared_count > 0
+      ? ` ${formatCount(part.shared_count)} that ${sharedWith} also contain will be kept for them.`
+      : "";
+  return (
+    `Remove ${platformLabel(part.platform)} "${part.label}" (${formatCount(part.item_count)}) ` +
+    `from ${entityName}?\n\n${details}${kept}\n\nThis can't be undone.`
+  );
+}
+
 // "Remove X (n) from Y? …" for window.confirm before removing one part.
 export function confirmRemovePart(
   part: DataPart,
   entityName: string,
   sharedWith: string,
+  cascadeNote?: string,
 ) {
-  const kept =
-    part.shared_count > 0
-      ? ` ${formatCount(part.shared_count)} that ${sharedWith} also contain will be kept for them.`
-      : "";
   return window.confirm(
-    `Remove ${platformLabel(part.platform)} "${part.label}" (${formatCount(part.item_count)}) ` +
-      `from ${entityName}?${kept} This can't be undone; collect again to restore it.`,
+    buildRemovePartMessage(part, entityName, sharedWith, cascadeNote),
   );
+}
+
+// Explains why a destructive action on a detail view is temporarily blocked.
+export function resolveDestructiveBlockReason({
+  isError,
+  isFetching,
+  hasData,
+}: {
+  isError: boolean;
+  isFetching: boolean;
+  hasData: boolean;
+}): string | null {
+  if (isError) {
+    return "The latest data couldn't be loaded, so what this would delete may be outdated. Retry loading first.";
+  }
+  if (isFetching || !hasData) {
+    return "Refreshing data… Destructive actions are available once the latest counts load.";
+  }
+  return null;
 }
 
 export type DataPartsTableProps = {
@@ -58,6 +91,8 @@ export type DataPartsTableProps = {
   // and forges).
   showPlatform?: boolean;
   isRemovePending: boolean;
+  // Set when data is refreshing or stale; disables all remove buttons.
+  removeDisabledReason?: string | null;
   onRemove: (part: DataPart) => void;
 };
 
@@ -69,6 +104,7 @@ export function DataPartsTable({
   sharedTitle,
   showPlatform = false,
   isRemovePending,
+  removeDisabledReason,
   onRemove,
 }: DataPartsTableProps) {
   return (
@@ -83,53 +119,65 @@ export function DataPartsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {parts.map((part) => (
-            <TableRow key={`${part.platform}/${part.key}`}>
-              <TableCell className="max-w-96 whitespace-normal">
-                <span className="font-semibold">{part.label}</span>
-                {showPlatform ? (
-                  <>
-                    {" "}
-                    <span className="text-xs text-(--color-secondary-muted)">
-                      {platformLabel(part.platform)}
-                    </span>
-                  </>
-                ) : null}
-                <span className="block text-xs text-(--color-secondary-muted)">
-                  {part.description}
-                </span>
-              </TableCell>
-              <TableCell className="text-right whitespace-nowrap">
-                {formatCount(part.item_count)}
-                {part.shared_count > 0 ? (
-                  <span
-                    className="block text-xs text-(--color-secondary-muted)"
-                    title={sharedTitle}
-                  >
-                    {formatCount(part.shared_count)} shared
+          {parts.map((part) => {
+            const isDisabled =
+              part.item_count === 0 ||
+              isRemovePending ||
+              Boolean(removeDisabledReason);
+            const title = removeDisabledReason
+              ? removeDisabledReason
+              : part.item_count > 0
+                ? "Remove"
+                : "Nothing collected";
+
+            return (
+              <TableRow key={`${part.platform}/${part.key}`}>
+                <TableCell className="max-w-96 whitespace-normal">
+                  <span className="font-semibold">{part.label}</span>
+                  {showPlatform ? (
+                    <>
+                      {" "}
+                      <span className="text-xs text-(--color-secondary-muted)">
+                        {platformLabel(part.platform)}
+                      </span>
+                    </>
+                  ) : null}
+                  <span className="block text-xs text-(--color-secondary-muted)">
+                    {part.description}
                   </span>
-                ) : null}
-              </TableCell>
-              <TableCell>
-                {part.last_mined_at ? (
-                  <FormatDateItem value={part.last_mined_at} />
-                ) : (
-                  "-"
-                )}
-              </TableCell>
-              <TableCell className="text-right">
-                <Button
-                  fullWidth={false}
-                  className="w-9 min-h-8.5 px-0 py-0"
-                  icon={<Trash2 />}
-                  aria-label={`Remove ${part.label} from ${entityName}`}
-                  title={part.item_count > 0 ? "Remove" : "Nothing collected"}
-                  disabled={part.item_count === 0 || isRemovePending}
-                  onClick={() => onRemove(part)}
-                />
-              </TableCell>
-            </TableRow>
-          ))}
+                </TableCell>
+                <TableCell className="text-right whitespace-nowrap">
+                  {formatCount(part.item_count)}
+                  {part.shared_count > 0 ? (
+                    <span
+                      className="block text-xs text-(--color-secondary-muted)"
+                      title={sharedTitle}
+                    >
+                      {formatCount(part.shared_count)} shared
+                    </span>
+                  ) : null}
+                </TableCell>
+                <TableCell>
+                  {part.last_mined_at ? (
+                    <FormatDateItem value={part.last_mined_at} />
+                  ) : (
+                    "-"
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    fullWidth={false}
+                    className="w-9 min-h-8.5 px-0 py-0"
+                    icon={<Trash2 />}
+                    aria-label={`Remove ${platformLabel(part.platform)} ${part.label} from ${entityName}`}
+                    title={title}
+                    disabled={isDisabled}
+                    onClick={() => onRemove(part)}
+                  />
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
@@ -176,20 +224,26 @@ export function TypedDeleteModal({
 }: TypedDeleteModalProps) {
   const [typed, setTyped] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const matchesConfirm = typed.trim() === confirmValue;
+
+  useEffect(() => {
+    if (!open) setTyped("");
+  }, [open]);
 
   function close() {
+    if (isPending) return;
     setTyped("");
     onClose();
   }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (typed !== confirmValue || blockedReason) return;
+    if (isPending || !matchesConfirm || blockedReason) return;
     try {
       await onConfirm();
       setTyped("");
     } catch {
-      // The caller shows the error.
+      // The caller shows the error and keeps the dialog open.
     }
   }
 
@@ -197,11 +251,16 @@ export function TypedDeleteModal({
     <ModalShell
       open={open}
       onClose={close}
+      dismissible={!isPending}
       title={title}
       subtitle={subtitle}
       initialFocusRef={inputRef}
     >
-      <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+      <form
+        className="space-y-4"
+        aria-busy={isPending}
+        onSubmit={(event) => void handleSubmit(event)}
+      >
         <WarningBox
           variant={blockedReason ? "warning" : "error"}
           text={blockedReason ?? warning}
@@ -211,22 +270,37 @@ export function TypedDeleteModal({
           id={inputId}
           label={`Type ${confirmValue} to confirm`}
           autoComplete="off"
+          disabled={isPending}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
         />
+        {isPending ? (
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-sm text-(--color-secondary-muted)"
+          >
+            Deletion in progress… Please wait.
+          </p>
+        ) : null}
         {error ? (
-          <p role="alert" className="text-sm text-(--color-red)">
+          <p role="alert" className="text-sm wrap-break-word text-(--color-red)">
             {error}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2">
-          <Button fullWidth={false} text="Cancel" onClick={close} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            fullWidth={false}
+            text="Cancel"
+            disabled={isPending}
+            onClick={close}
+          />
           <Button
             type="submit"
             fullWidth={false}
             text={isPending ? "Deleting…" : submitText}
             icon={<Trash2 />}
-            disabled={typed !== confirmValue || isPending || Boolean(blockedReason)}
+            disabled={!matchesConfirm || isPending || Boolean(blockedReason)}
           />
         </div>
       </form>

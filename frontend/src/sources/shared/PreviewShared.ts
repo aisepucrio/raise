@@ -1,6 +1,3 @@
-import { toast } from "@/components/toast";
-import { getQueryErrorMessage } from "@/data";
-
 export type PreviewRow = Record<string, unknown>;
 
 type PreviewSortStateLike = {
@@ -40,16 +37,6 @@ export function toPreviewString(value: unknown) {
   } catch {
     return String(value);
   }
-}
-
-// Displays preview errors with a standard fallback.
-export function showPreviewErrorToast(
-  error: unknown,
-  fallbackMessage: string,
-): void {
-  toast.error(undefined, {
-    description: getQueryErrorMessage(error, fallbackMessage),
-  });
 }
 
 // Converts sort state to the format expected by the backend.
@@ -129,6 +116,65 @@ export function resolvePreviewTableState(
     visibleColumns,
     tableColumns,
   };
+}
+
+// Determines whether preview export is currently safe to initiate/confirm,
+// guaranteeing that the exported rows match the displayed count and filters.
+export function resolvePreviewExportState({
+  isCatalogueError,
+  isCataloguePending,
+  isDatasetMissing,
+  isSearchPending,
+  isPreviewPending,
+  isPreviewFetching,
+  isPlaceholderData,
+  isPreviewError,
+  rowCount,
+}: {
+  isCatalogueError: boolean;
+  isCataloguePending: boolean;
+  isDatasetMissing: boolean;
+  isSearchPending: boolean;
+  isPreviewPending: boolean;
+  isPreviewFetching: boolean;
+  isPlaceholderData: boolean;
+  isPreviewError: boolean;
+  rowCount: number | undefined;
+}): { canExport: boolean; blockedReason: string | null } {
+  if (isCatalogueError || isPreviewError) {
+    return {
+      canExport: false,
+      blockedReason:
+        "The current preview failed to load. Retry loading the data before exporting.",
+    };
+  }
+  if (isDatasetMissing) {
+    return {
+      canExport: false,
+      blockedReason: "This dataset is unavailable for export.",
+    };
+  }
+  if (
+    isCataloguePending ||
+    isPreviewPending ||
+    isSearchPending ||
+    isPreviewFetching ||
+    isPlaceholderData ||
+    rowCount === undefined
+  ) {
+    return {
+      canExport: false,
+      blockedReason:
+        "Updating results for the current filters… Export is available once the table finishes loading.",
+    };
+  }
+  if (rowCount === 0) {
+    return {
+      canExport: false,
+      blockedReason: "No matching rows to export.",
+    };
+  }
+  return { canExport: true, blockedReason: null };
 }
 
 // Column-width heuristic by column type to reduce visual clipping.

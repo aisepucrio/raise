@@ -25,14 +25,15 @@ import {
 import { buildSelectOptions } from "@/sources/shared/AllShared";
 
 // Cards of the `jira` dashboard (backend-go architecture.md §9.1), by key;
-// labels come from the API. "projects" is only in the unscoped dashboard.
-const CARD_KEYS = [
-  "issues",
-  "open_issues",
-  "resolved_issues",
-  "comments",
-  "reporters",
-  "time_spent_hours",
+// labels come from the API, with human-readable fallbacks while loading or on
+// error. "projects" is only in the unscoped dashboard.
+const CARD_DEFS: readonly { key: string; title: string }[] = [
+  { key: "issues", title: "Issues" },
+  { key: "open_issues", title: "Open issues" },
+  { key: "resolved_issues", title: "Resolved issues" },
+  { key: "comments", title: "Comments" },
+  { key: "reporters", title: "Reporters" },
+  { key: "time_spent_hours", title: "Time spent (hours)" },
 ];
 
 // The Jira overview: the `jira` dashboard, unscoped or scoped to a project
@@ -87,13 +88,31 @@ export default function JiraOverview() {
 
   const dashboard = dashboardQuery.data;
   const cardPicks: DashboardCardPick[] = [
-    ...(selectedProjectId ? [] : ["projects"]),
-    ...CARD_KEYS,
-  ].map((key) => ({ dashboard, key }));
+    ...(selectedProjectId ? [] : [{ key: "projects", title: "Projects" }]),
+    ...CARD_DEFS,
+  ].map(({ key, title }) => ({
+    dashboard,
+    key,
+    title,
+    isLoading: dashboardQuery.isPending,
+    isError: dashboardQuery.isError,
+  }));
   const infoBoxItems = buildDashboardCardItems(
     cardPicks,
     dashboardQuery.isPending,
   );
+  const statsError = dashboardQuery.isError
+    ? getQueryErrorMessage(
+        dashboardQuery.error,
+        "Failed to load Jira metrics.",
+      )
+    : null;
+
+  // Date range covers issue creation timestamps; leave maxDate unbounded so
+  // users can also filter to later resolution and comment timestamps.
+  const filterDateBounds = dateBounds.minDate
+    ? { minDate: dateBounds.minDate }
+    : undefined;
 
   return (
     <OverviewLayout
@@ -110,14 +129,24 @@ export default function JiraOverview() {
           onStartDateChange={setStartDate}
           onEndDateChange={setEndDate}
           isSourceListPending={projectCatalogQuery.isPending}
-          dateRange={dateBounds}
+          sourceListError={
+            projectCatalogQuery.isError
+              ? getQueryErrorMessage(
+                  projectCatalogQuery.error,
+                  "Couldn't load Jira projects.",
+                )
+              : null
+          }
+          onRetrySourceList={() => void projectCatalogQuery.refetch()}
+          isSourceListRetrying={projectCatalogQuery.isFetching}
+          dateRange={filterDateBounds}
         />
       }
       chart={
         <OverviewChartSection
           title="Jira Activity"
           data={graphSeries}
-          loading={graphQuery.isPending}
+          loading={graphQuery.isPending && !graphQuery.isError}
           error={
             graphQuery.error
               ? getQueryErrorMessage(
@@ -126,10 +155,19 @@ export default function JiraOverview() {
                 )
               : null
           }
+          onRetry={() => void graphQuery.refetch()}
+          isRetrying={graphQuery.isFetching}
           emptyMessage="No series found for the selected filters."
         />
       }
-      stats={<OverviewStatsSection items={infoBoxItems} />}
+      stats={
+        <OverviewStatsSection
+          items={infoBoxItems}
+          error={statsError}
+          onRetry={() => void dashboardQuery.refetch()}
+          isRetrying={dashboardQuery.isFetching}
+        />
+      }
     />
   );
 }

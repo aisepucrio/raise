@@ -1,3 +1,4 @@
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import {
   SourceSelectFilter,
   type SourceSelectOption,
@@ -21,6 +22,9 @@ export type OverviewFiltersProps = {
   onStartDateChange: (value: string) => void;
   onEndDateChange: (value: string) => void;
   isSourceListPending?: boolean;
+  sourceListError?: string | null;
+  onRetrySourceList?: () => void;
+  isSourceListRetrying?: boolean;
   dateRange?: OverviewDateRange;
 };
 
@@ -37,20 +41,33 @@ export function OverviewFilters({
   onStartDateChange,
   onEndDateChange,
   isSourceListPending = false,
+  sourceListError = null,
+  onRetrySourceList,
+  isSourceListRetrying = false,
   dateRange,
 }: OverviewFiltersProps) {
   return (
     <div className="grid gap-3 border-b-2 border-(--color-secondary-soft) p-4 md:grid-cols-2 xl:grid-cols-[2fr_minmax(0,2fr)]">
-      <SourceSelectFilter
-        id={`${idPrefix}-source`}
-        label={sourceFilterLabel}
-        value={selectedSourceId}
-        onChange={onSourceChange}
-        options={sourceOptions}
-        allOptionLabel={allSourcesOptionLabel}
-        isOptionsPending={isSourceListPending}
-        wrapperClassName="min-w-0"
-      />
+      <div className="min-w-0 space-y-1">
+        <SourceSelectFilter
+          id={`${idPrefix}-source`}
+          label={sourceFilterLabel}
+          value={selectedSourceId}
+          onChange={onSourceChange}
+          options={sourceOptions}
+          allOptionLabel={allSourcesOptionLabel}
+          isOptionsPending={isSourceListPending}
+          wrapperClassName="min-w-0"
+        />
+        {sourceListError ? (
+          <InlineErrorAlert
+            variant="inline"
+            message={sourceListError}
+            onRetry={onRetrySourceList}
+            isRetrying={isSourceListRetrying}
+          />
+        ) : null}
+      </div>
 
       <StartEndDateFilter
         idPrefix={idPrefix}

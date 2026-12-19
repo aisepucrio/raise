@@ -152,14 +152,14 @@ export function TableSortableHead({
           ? "ascending"
           : sortDirection === "desc"
             ? "descending"
-            : undefined
+            : "none"
       }
       {...props}
     >
       <button
         type="button"
         className={cn(
-          "inline-flex items-center gap-1 text-left font-bold",
+          "inline-flex cursor-pointer items-center gap-1 text-left font-bold",
           buttonClassName,
         )}
         onClick={onSort}

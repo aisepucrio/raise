@@ -1,6 +1,8 @@
 import { useRef, type UIEvent } from "react";
+import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/button";
+import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { Loader } from "@/components/loader";
 import {
   Table,
@@ -31,8 +33,16 @@ export type PreviewTableProps = {
   tableColumns: string[];
   sortState: PreviewSortState;
   onSort: (field: string) => void;
+  // When provided, columns for which this returns false render as plain
+  // non-interactive headers without sort icons or keyboard affordances.
+  isColumnSortable?: (column: string) => boolean;
   onOpenCellPreview: (value: unknown) => void;
   isTablePending: boolean;
+  // Persistent inline error message; when rows exist, shown as a stale-data
+  // banner above the table; otherwise replaces the empty state.
+  errorMessage?: string | null;
+  onRetry?: () => void;
+  isRetrying?: boolean;
   emptyStateMessage: string;
   currentPage: number;
   rowsPerPage: number;
@@ -59,8 +69,12 @@ export function PreviewTable({
   tableColumns,
   sortState,
   onSort,
+  isColumnSortable,
   onOpenCellPreview,
   isTablePending,
+  errorMessage = null,
+  onRetry,
+  isRetrying = false,
   emptyStateMessage,
   currentPage,
   rowsPerPage,
@@ -79,13 +93,44 @@ export function PreviewTable({
     headerScrollRef.current.scrollLeft = event.currentTarget.scrollLeft;
   }
 
+  const hasBlockingError = Boolean(errorMessage) && rows.length === 0;
+  const hasStaleError = Boolean(errorMessage) && rows.length > 0;
+
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden rounded-xl border-2 border-(--color-secondary-soft) p-4">
+      {hasStaleError ? (
+        <InlineErrorAlert
+          className="shrink-0"
+          message={`${errorMessage} Showing the last loaded results.`}
+          onRetry={onRetry}
+          isRetrying={isRetrying}
+        />
+      ) : null}
+
       <div className="min-h-0 flex-1 overflow-hidden">
         {isTablePending ? (
           // Loading state.
           <div className="h-full">
             <Loader />
+          </div>
+        ) : hasBlockingError ? (
+          <div
+            role="alert"
+            className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+          >
+            <p className="max-w-lg text-sm text-(--color-red)">
+              {errorMessage}
+            </p>
+            {onRetry ? (
+              <Button
+                fullWidth={false}
+                className="min-h-9 px-4 py-1.5"
+                text="Retry"
+                icon={<RefreshCw />}
+                disabled={isRetrying}
+                onClick={onRetry}
+              />
+            ) : null}
           </div>
         ) : (
           <>
@@ -112,8 +157,18 @@ export function PreviewTable({
                         // Fallback when all columns are hidden.
                         <TableHead>No columns selected</TableHead>
                       ) : (
-                        // Sortable header per column.
                         visibleColumns.map((column) => {
+                          const sortable = isColumnSortable
+                            ? isColumnSortable(column)
+                            : true;
+                          if (!sortable) {
+                            return (
+                              <TableHead key={`head-${column}`}>
+                                {column}
+                              </TableHead>
+                            );
+                          }
+
                           const isColumnSorted = sortState?.field === column;
 
                           return (
@@ -233,8 +288,8 @@ export function PreviewTable({
         )}
       </div>
 
-      {!isTablePending ? (
-        // Show pagination only after loading finishes.
+      {!isTablePending && !hasBlockingError ? (
+        // Show pagination only after loading finishes with valid data.
         <div className="shrink-0">
           <TablePaginationFooter
             currentPage={currentPage}
