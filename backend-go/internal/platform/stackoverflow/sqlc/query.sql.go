@@ -10,6 +10,499 @@ import (
 	"time"
 )
 
+const dashboardActivity = `-- name: DashboardActivity :many
+WITH questions AS (
+    SELECT stackoverflow_id, stackoverflow_created_at FROM stackoverflow_questions
+    WHERE $1::text IS NULL OR tag_names @> ARRAY[$1::text]
+)
+SELECT 'questions'::text AS series,
+       CASE WHEN stackoverflow_created_at < $2::timestamptz
+            THEN date_trunc($3::text, $2::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($3::text, stackoverflow_created_at, 'UTC') END::timestamptz AS bucket,
+       count(*) AS value
+FROM questions
+WHERE $4::timestamptz IS NULL OR stackoverflow_created_at < $4
+GROUP BY 2
+UNION ALL
+SELECT 'answers', CASE WHEN stackoverflow_created_at < $2::timestamptz
+            THEN date_trunc($3::text, $2::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($3::text, stackoverflow_created_at, 'UTC') END::timestamptz, count(*)
+FROM stackoverflow_answers
+WHERE ($1::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+  AND ($4::timestamptz IS NULL OR stackoverflow_created_at < $4)
+GROUP BY 2
+UNION ALL
+SELECT 'comments', CASE WHEN stackoverflow_created_at < $2::timestamptz
+            THEN date_trunc($3::text, $2::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($3::text, stackoverflow_created_at, 'UTC') END::timestamptz, count(*)
+FROM stackoverflow_comments
+WHERE ($1::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+  AND ($4::timestamptz IS NULL OR stackoverflow_created_at < $4)
+GROUP BY 2
+`
+
+type DashboardActivityParams struct {
+	Tag      *string    `json:"tag"`
+	Since    *time.Time `json:"since"`
+	Interval string     `json:"interval"`
+	Until    *time.Time `json:"until"`
+}
+
+type DashboardActivityRow struct {
+	Series string    `json:"series"`
+	Bucket time.Time `json:"bucket"`
+	Value  int64     `json:"value"`
+}
+
+// Posts per interval up to until, one series per kind. Everything before since
+// falls in one bucket just before since's (platform.BuildGraphs): it
+// starts the cumulative graphs, and stays out of the per-interval ones even
+// when since is mid-interval.
+func (q *Queries) DashboardActivity(ctx context.Context, arg DashboardActivityParams) ([]DashboardActivityRow, error) {
+	rows, err := q.db.Query(ctx, dashboardActivity,
+		arg.Tag,
+		arg.Since,
+		arg.Interval,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DashboardActivityRow
+	for rows.Next() {
+		var i DashboardActivityRow
+		if err := rows.Scan(&i.Series, &i.Bucket, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dashboardCounts = `-- name: DashboardCounts :one
+WITH questions AS (
+    SELECT stackoverflow_id, owner_stackoverflow_id, is_answered, stackoverflow_created_at
+    FROM stackoverflow_questions
+    WHERE $1::text IS NULL OR tag_names @> ARRAY[$1::text]
+), windowed_questions AS (
+    SELECT stackoverflow_id, owner_stackoverflow_id, is_answered, stackoverflow_created_at FROM questions
+    WHERE ($2::timestamptz IS NULL OR stackoverflow_created_at >= $2)
+      AND ($3::timestamptz IS NULL OR stackoverflow_created_at < $3)
+), answers AS (
+    SELECT owner_stackoverflow_id, is_accepted FROM stackoverflow_answers
+    WHERE ($1::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+      AND ($2::timestamptz IS NULL OR stackoverflow_created_at >= $2)
+      AND ($3::timestamptz IS NULL OR stackoverflow_created_at < $3)
+), comments AS (
+    SELECT owner_stackoverflow_id FROM stackoverflow_comments
+    WHERE ($1::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+      AND ($2::timestamptz IS NULL OR stackoverflow_created_at >= $2)
+      AND ($3::timestamptz IS NULL OR stackoverflow_created_at < $3)
+)
+SELECT
+    (SELECT count(*) FROM windowed_questions) AS question_count,
+    (SELECT count(*) FROM windowed_questions WHERE is_answered) AS answered_question_count,
+    (SELECT count(*) FROM answers) AS answer_count,
+    (SELECT count(*) FROM answers WHERE is_accepted) AS accepted_answer_count,
+    (SELECT count(*) FROM comments) AS comment_count,
+    (SELECT count(*) FROM (
+        SELECT owner_stackoverflow_id FROM windowed_questions
+        UNION SELECT owner_stackoverflow_id FROM answers
+        UNION SELECT owner_stackoverflow_id FROM comments
+    ) u WHERE owner_stackoverflow_id IS NOT NULL) AS participant_count
+`
+
+type DashboardCountsParams struct {
+	Tag   *string    `json:"tag"`
+	Since *time.Time `json:"since"`
+	Until *time.Time `json:"until"`
+}
+
+type DashboardCountsRow struct {
+	QuestionCount         int64 `json:"question_count"`
+	AnsweredQuestionCount int64 `json:"answered_question_count"`
+	AnswerCount           int64 `json:"answer_count"`
+	AcceptedAnswerCount   int64 `json:"accepted_answer_count"`
+	CommentCount          int64 `json:"comment_count"`
+	ParticipantCount      int64 `json:"participant_count"`
+}
+
+// Questions created in the window, and the answers and comments under the
+// tag's questions created in it. Participants are the distinct users who
+// asked, answered or commented in the window.
+func (q *Queries) DashboardCounts(ctx context.Context, arg DashboardCountsParams) (DashboardCountsRow, error) {
+	row := q.db.QueryRow(ctx, dashboardCounts, arg.Tag, arg.Since, arg.Until)
+	var i DashboardCountsRow
+	err := row.Scan(
+		&i.QuestionCount,
+		&i.AnsweredQuestionCount,
+		&i.AnswerCount,
+		&i.AcceptedAnswerCount,
+		&i.CommentCount,
+		&i.ParticipantCount,
+	)
+	return i, err
+}
+
+const dashboardDateRange = `-- name: DashboardDateRange :one
+SELECT least(min(stackoverflow_created_at), NULL) AS first_at, greatest(max(stackoverflow_created_at), NULL) AS last_at
+FROM stackoverflow_questions
+WHERE $1::text IS NULL OR tag_names @> ARRAY[$1::text]
+`
+
+type DashboardDateRangeRow struct {
+	FirstAt interface{} `json:"first_at"`
+	LastAt  interface{} `json:"last_at"`
+}
+
+func (q *Queries) DashboardDateRange(ctx context.Context, tag *string) (DashboardDateRangeRow, error) {
+	row := q.db.QueryRow(ctx, dashboardDateRange, tag)
+	var i DashboardDateRangeRow
+	err := row.Scan(&i.FirstAt, &i.LastAt)
+	return i, err
+}
+
+const dashboardLastMinedAt = `-- name: DashboardLastMinedAt :one
+SELECT greatest(
+    (SELECT max(last_mined_at) FROM stackoverflow_tags
+     WHERE $1::text IS NULL OR name = $1),
+    (SELECT max(last_mined_at) FROM stackoverflow_questions
+     WHERE $1::text IS NULL OR tag_names @> ARRAY[$1::text])
+) AS last_mined_at
+`
+
+func (q *Queries) DashboardLastMinedAt(ctx context.Context, tag *string) (interface{}, error) {
+	row := q.db.QueryRow(ctx, dashboardLastMinedAt, tag)
+	var last_mined_at interface{}
+	err := row.Scan(&last_mined_at)
+	return last_mined_at, err
+}
+
+const deleteQuestionAnswers = `-- name: DeleteQuestionAnswers :many
+WITH answers AS (
+    DELETE FROM stackoverflow_answers WHERE question_stackoverflow_id = ANY($1::bigint[])
+    RETURNING owner_stackoverflow_id
+), comments AS (
+    DELETE FROM stackoverflow_comments
+    WHERE question_stackoverflow_id = ANY($1::bigint[]) AND post_type = 'answer'
+    RETURNING owner_stackoverflow_id, reply_to_stackoverflow_id
+)
+SELECT owner_stackoverflow_id AS user_id FROM answers
+UNION SELECT owner_stackoverflow_id FROM comments
+UNION SELECT reply_to_stackoverflow_id FROM comments
+`
+
+// The answers under the questions, with the comments on them.
+func (q *Queries) DeleteQuestionAnswers(ctx context.Context, questionIds []int64) ([]*int64, error) {
+	rows, err := q.db.Query(ctx, deleteQuestionAnswers, questionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*int64
+	for rows.Next() {
+		var user_id *int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteQuestionComments = `-- name: DeleteQuestionComments :many
+WITH comments AS (
+    DELETE FROM stackoverflow_comments WHERE question_stackoverflow_id = ANY($1::bigint[])
+    RETURNING owner_stackoverflow_id, reply_to_stackoverflow_id
+)
+SELECT owner_stackoverflow_id AS user_id FROM comments
+UNION SELECT reply_to_stackoverflow_id FROM comments
+`
+
+// Every comment under the questions, on them or on their answers.
+func (q *Queries) DeleteQuestionComments(ctx context.Context, questionIds []int64) ([]*int64, error) {
+	rows, err := q.db.Query(ctx, deleteQuestionComments, questionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*int64
+	for rows.Next() {
+		var user_id *int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteQuestions = `-- name: DeleteQuestions :many
+
+DELETE FROM stackoverflow_questions WHERE stackoverflow_id = ANY($1::bigint[])
+RETURNING owner_stackoverflow_id AS user_id
+`
+
+// The deletes return the users the deleted rows referred to: the only ones
+// that can have lost their last reference.
+func (q *Queries) DeleteQuestions(ctx context.Context, questionIds []int64) ([]*int64, error) {
+	rows, err := q.db.Query(ctx, deleteQuestions, questionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*int64
+	for rows.Next() {
+		var user_id *int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteTag = `-- name: DeleteTag :exec
+DELETE FROM stackoverflow_tags WHERE name = $1
+`
+
+func (q *Queries) DeleteTag(ctx context.Context, name string) error {
+	_, err := q.db.Exec(ctx, deleteTag, name)
+	return err
+}
+
+const deleteUnreferencedUsers = `-- name: DeleteUnreferencedUsers :exec
+DELETE FROM stackoverflow_users u
+WHERE u.stackoverflow_id = ANY($1::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_questions q WHERE q.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_answers a WHERE a.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_comments c WHERE c.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_comments c WHERE c.reply_to_stackoverflow_id = u.stackoverflow_id)
+`
+
+// Of the locked users, those no remaining post refers to, as question,
+// answer or comment owner or as comment reply target. Run after LockUsers,
+// in a new statement, it sees posts committed while it waited for the
+// locks. Each check is a probe of its own owner index.
+func (q *Queries) DeleteUnreferencedUsers(ctx context.Context, userIds []int64) error {
+	_, err := q.db.Exec(ctx, deleteUnreferencedUsers, userIds)
+	return err
+}
+
+const getTag = `-- name: GetTag :one
+
+SELECT name, question_count, first_mined_at, last_mined_at FROM stackoverflow_tags WHERE name = $1
+`
+
+type GetTagRow struct {
+	Name          string    `json:"name"`
+	QuestionCount int32     `json:"question_count"`
+	FirstMinedAt  time.Time `json:"first_mined_at"`
+	LastMinedAt   time.Time `json:"last_mined_at"`
+}
+
+// Removing data (handlers.go). A tag's questions are shared when they also
+// carry another collected tag (a row of stackoverflow_tags): removing the
+// tag's data keeps them, with everything under them, for that tag.
+func (q *Queries) GetTag(ctx context.Context, name string) (GetTagRow, error) {
+	row := q.db.QueryRow(ctx, getTag, name)
+	var i GetTagRow
+	err := row.Scan(
+		&i.Name,
+		&i.QuestionCount,
+		&i.FirstMinedAt,
+		&i.LastMinedAt,
+	)
+	return i, err
+}
+
+const listDashboardEntities = `-- name: ListDashboardEntities :many
+
+SELECT name FROM stackoverflow_tags
+WHERE $1::text IS NULL OR name = $1
+ORDER BY name
+`
+
+// Dashboard (dashboard.go). The entity is a tag: its questions are those
+// whose tag_names contain it, and answers and comments are their
+// question's. The window applies to each row's own stackoverflow_created_at.
+// Collected tags, optionally one of them.
+func (q *Queries) ListDashboardEntities(ctx context.Context, name *string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDashboardEntities, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUnsharedTagQuestions = `-- name: LockUnsharedTagQuestions :many
+
+SELECT stackoverflow_id FROM stackoverflow_questions
+WHERE tag_names @> ARRAY[$1::text]
+  AND NOT tag_names && (SELECT coalesce(array_agg(name), '{}')::text[] FROM stackoverflow_tags
+                        WHERE name <> $1::text)
+ORDER BY stackoverflow_id
+FOR UPDATE
+`
+
+// Removing runs these in one transaction, each a statement of its own: in
+// READ COMMITTED every statement sees what committed before it started.
+// Locks the tag's questions that no other collected tag has, in ID order.
+// A question a collection of another tag has meanwhile rewritten with
+// that tag is rechecked once its writer commits, and skipped.
+func (q *Queries) LockUnsharedTagQuestions(ctx context.Context, tag string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockUnsharedTagQuestions, tag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var stackoverflow_id int64
+		if err := rows.Scan(&stackoverflow_id); err != nil {
+			return nil, err
+		}
+		items = append(items, stackoverflow_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUsers = `-- name: LockUsers :exec
+SELECT stackoverflow_id FROM stackoverflow_users
+WHERE stackoverflow_id = ANY($1::bigint[])
+ORDER BY stackoverflow_id
+FOR UPDATE
+`
+
+// Locks the users in ID order, the order collections write them in. Once
+// locked, a collection that refers to one of them again waits, and
+// recreates it after a deletion commits.
+func (q *Queries) LockUsers(ctx context.Context, userIds []int64) error {
+	_, err := q.db.Exec(ctx, lockUsers, userIds)
+	return err
+}
+
+const tagDataCounts = `-- name: TagDataCounts :one
+WITH others AS (
+    SELECT coalesce(array_agg(name), '{}')::text[] AS names FROM stackoverflow_tags WHERE name <> $1::text
+), questions AS (
+    SELECT q.stackoverflow_id, q.last_mined_at, q.tag_names && (SELECT names FROM others) AS shared
+    FROM stackoverflow_questions q
+    WHERE q.tag_names @> ARRAY[$1::text]
+), answers AS (
+    SELECT a.last_mined_at, q.shared FROM stackoverflow_answers a
+    JOIN questions q ON q.stackoverflow_id = a.question_stackoverflow_id
+), comments AS (
+    SELECT c.last_mined_at, q.shared FROM stackoverflow_comments c
+    JOIN questions q ON q.stackoverflow_id = c.question_stackoverflow_id
+)
+SELECT
+    (SELECT count(*) FROM questions) AS question_count,
+    (SELECT count(*) FROM questions WHERE shared) AS question_shared_count,
+    (SELECT max(last_mined_at) FROM questions) AS question_last_mined_at,
+    (SELECT count(*) FROM answers) AS answer_count,
+    (SELECT count(*) FROM answers WHERE shared) AS answer_shared_count,
+    (SELECT max(last_mined_at) FROM answers) AS answer_last_mined_at,
+    (SELECT count(*) FROM comments) AS comment_count,
+    (SELECT count(*) FROM comments WHERE shared) AS comment_shared_count,
+    (SELECT max(last_mined_at) FROM comments) AS comment_last_mined_at
+`
+
+type TagDataCountsRow struct {
+	QuestionCount       int64       `json:"question_count"`
+	QuestionSharedCount int64       `json:"question_shared_count"`
+	QuestionLastMinedAt interface{} `json:"question_last_mined_at"`
+	AnswerCount         int64       `json:"answer_count"`
+	AnswerSharedCount   int64       `json:"answer_shared_count"`
+	AnswerLastMinedAt   interface{} `json:"answer_last_mined_at"`
+	CommentCount        int64       `json:"comment_count"`
+	CommentSharedCount  int64       `json:"comment_shared_count"`
+	CommentLastMinedAt  interface{} `json:"comment_last_mined_at"`
+}
+
+// What was mined for a tag, part by part, with how much of it is shared.
+func (q *Queries) TagDataCounts(ctx context.Context, tag string) (TagDataCountsRow, error) {
+	row := q.db.QueryRow(ctx, tagDataCounts, tag)
+	var i TagDataCountsRow
+	err := row.Scan(
+		&i.QuestionCount,
+		&i.QuestionSharedCount,
+		&i.QuestionLastMinedAt,
+		&i.AnswerCount,
+		&i.AnswerSharedCount,
+		&i.AnswerLastMinedAt,
+		&i.CommentCount,
+		&i.CommentSharedCount,
+		&i.CommentLastMinedAt,
+	)
+	return i, err
+}
+
+const unsharedQuestionIDs = `-- name: UnsharedQuestionIDs :many
+SELECT stackoverflow_id FROM stackoverflow_questions
+WHERE stackoverflow_id = ANY($1::bigint[])
+  AND tag_names @> ARRAY[$2::text]
+  AND NOT tag_names && (SELECT coalesce(array_agg(name), '{}')::text[] FROM stackoverflow_tags
+                        WHERE name <> $2::text)
+ORDER BY stackoverflow_id
+`
+
+type UnsharedQuestionIDsParams struct {
+	QuestionIds []int64 `json:"question_ids"`
+	Tag         string  `json:"tag"`
+}
+
+// Of the locked questions, those still unshared. The recheck is a new
+// statement so it sees tags collected after the lock was requested, which
+// the lock's recheck doesn't (its tag list is from when it started).
+func (q *Queries) UnsharedQuestionIDs(ctx context.Context, arg UnsharedQuestionIDsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, unsharedQuestionIDs, arg.QuestionIds, arg.Tag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var stackoverflow_id int64
+		if err := rows.Scan(&stackoverflow_id); err != nil {
+			return nil, err
+		}
+		items = append(items, stackoverflow_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertTag = `-- name: UpsertTag :exec
 INSERT INTO stackoverflow_tags (
     name, question_count, has_synonyms, is_moderator_only, is_required, synonym_names, stackoverflow_last_activity_at

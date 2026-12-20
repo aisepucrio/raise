@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
@@ -67,10 +66,6 @@ func (p *Platform) RegisterWorkers(w *river.Workers) {
 	river.AddWorker(w, &fetchUsersWorker{p: p})
 }
 
-// RegisterRoutes adds nothing: Stack Overflow's data is read through the
-// datasets (platform.DatasetProvider).
-func (p *Platform) RegisterRoutes(huma.API) {}
-
 // CollectParams are the params of a Stack Overflow collection: the
 // questions of one or more tags, each mined on its own (a question with
 // several of the tags is stored once).
@@ -103,6 +98,15 @@ func (p *Platform) StartCollection(ctx context.Context, tx pgx.Tx, enq jobkit.En
 	params, err := parseParams(raw)
 	if err != nil {
 		return fmt.Errorf("%w: %v", apperr.ErrInvalid, err)
+	}
+	// Shared, in sorted order: a deletion of a tag waits for this
+	// collection to commit, then sees its jobs (handlers.go).
+	locked := slices.Clone(params.Tags)
+	slices.Sort(locked)
+	for _, tag := range locked {
+		if err := jobkit.LockScope(ctx, tx, tagLockScope, tag, false); err != nil {
+			return err
+		}
 	}
 	jobs := make([]river.InsertManyParams, len(params.Tags))
 	for i, tag := range params.Tags {

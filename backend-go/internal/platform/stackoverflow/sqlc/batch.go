@@ -121,6 +121,124 @@ func (b *DeleteStaleCommentsBatchResults) Close() error {
 	return b.br.Close()
 }
 
+const updateUserProfile = `-- name: UpdateUserProfile :batchexec
+UPDATE stackoverflow_users SET
+    network_account_id             = $2,
+    display_name                   = $3,
+    user_type                      = $4,
+    location                       = $5,
+    website_url                    = $6,
+    profile_url                    = $7,
+    about_me                       = $8,
+    reputation                     = $9,
+    accept_rate                    = $10,
+    question_count                 = $11,
+    answer_count                   = $12,
+    view_count                     = $13,
+    up_vote_count                  = $14,
+    down_vote_count                = $15,
+    gold_badge_count               = $16,
+    silver_badge_count             = $17,
+    bronze_badge_count             = $18,
+    is_employee                    = $19,
+    stackoverflow_created_at       = $20,
+    stackoverflow_last_accessed_at = $21,
+    stackoverflow_last_modified_at = $22,
+    raw_payload                    = $23,
+    last_mined_at                  = now()
+WHERE stackoverflow_id = $1
+`
+
+type UpdateUserProfileBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type UpdateUserProfileParams struct {
+	StackoverflowID             int64           `json:"stackoverflow_id"`
+	NetworkAccountID            *int64          `json:"network_account_id"`
+	DisplayName                 *string         `json:"display_name"`
+	UserType                    string          `json:"user_type"`
+	Location                    *string         `json:"location"`
+	WebsiteURL                  *string         `json:"website_url"`
+	ProfileURL                  *string         `json:"profile_url"`
+	AboutMe                     *string         `json:"about_me"`
+	Reputation                  *int32          `json:"reputation"`
+	AcceptRate                  *int32          `json:"accept_rate"`
+	QuestionCount               *int32          `json:"question_count"`
+	AnswerCount                 *int32          `json:"answer_count"`
+	ViewCount                   *int32          `json:"view_count"`
+	UpVoteCount                 *int32          `json:"up_vote_count"`
+	DownVoteCount               *int32          `json:"down_vote_count"`
+	GoldBadgeCount              *int32          `json:"gold_badge_count"`
+	SilverBadgeCount            *int32          `json:"silver_badge_count"`
+	BronzeBadgeCount            *int32          `json:"bronze_badge_count"`
+	IsEmployee                  *bool           `json:"is_employee"`
+	StackoverflowCreatedAt      *time.Time      `json:"stackoverflow_created_at"`
+	StackoverflowLastAccessedAt *time.Time      `json:"stackoverflow_last_accessed_at"`
+	StackoverflowLastModifiedAt *time.Time      `json:"stackoverflow_last_modified_at"`
+	RawPayload                  json.RawMessage `json:"raw_payload"`
+}
+
+// A full profile: the latest snapshot wins. It only updates: profiles are
+// fetched for users already stored from a card, and a user deleted since
+// (with the last post that referred to it, handlers.go) stays deleted.
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg []UpdateUserProfileParams) *UpdateUserProfileBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.StackoverflowID,
+			a.NetworkAccountID,
+			a.DisplayName,
+			a.UserType,
+			a.Location,
+			a.WebsiteURL,
+			a.ProfileURL,
+			a.AboutMe,
+			a.Reputation,
+			a.AcceptRate,
+			a.QuestionCount,
+			a.AnswerCount,
+			a.ViewCount,
+			a.UpVoteCount,
+			a.DownVoteCount,
+			a.GoldBadgeCount,
+			a.SilverBadgeCount,
+			a.BronzeBadgeCount,
+			a.IsEmployee,
+			a.StackoverflowCreatedAt,
+			a.StackoverflowLastAccessedAt,
+			a.StackoverflowLastModifiedAt,
+			a.RawPayload,
+		}
+		batch.Queue(updateUserProfile, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &UpdateUserProfileBatchResults{br, len(arg), false}
+}
+
+func (b *UpdateUserProfileBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *UpdateUserProfileBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const upsertAnswer = `-- name: UpsertAnswer :batchexec
 INSERT INTO stackoverflow_answers (
     stackoverflow_id, question_stackoverflow_id, owner_stackoverflow_id, body_html, body_markdown, link, score,
@@ -446,127 +564,6 @@ func (b *UpsertQuestionBatchResults) QueryRow(f func(int, int64, error)) {
 }
 
 func (b *UpsertQuestionBatchResults) Close() error {
-	b.closed = true
-	return b.br.Close()
-}
-
-const upsertUser = `-- name: UpsertUser :batchexec
-INSERT INTO stackoverflow_users (
-    stackoverflow_id, network_account_id, display_name, user_type, location, website_url, profile_url, about_me,
-    reputation, accept_rate, question_count, answer_count, view_count, up_vote_count, down_vote_count,
-    gold_badge_count, silver_badge_count, bronze_badge_count, is_employee, stackoverflow_created_at,
-    stackoverflow_last_accessed_at, stackoverflow_last_modified_at, raw_payload
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
-ON CONFLICT (stackoverflow_id) DO UPDATE SET
-    network_account_id             = EXCLUDED.network_account_id,
-    display_name                   = EXCLUDED.display_name,
-    user_type                      = EXCLUDED.user_type,
-    location                       = EXCLUDED.location,
-    website_url                    = EXCLUDED.website_url,
-    profile_url                    = EXCLUDED.profile_url,
-    about_me                       = EXCLUDED.about_me,
-    reputation                     = EXCLUDED.reputation,
-    accept_rate                    = EXCLUDED.accept_rate,
-    question_count                 = EXCLUDED.question_count,
-    answer_count                   = EXCLUDED.answer_count,
-    view_count                     = EXCLUDED.view_count,
-    up_vote_count                  = EXCLUDED.up_vote_count,
-    down_vote_count                = EXCLUDED.down_vote_count,
-    gold_badge_count               = EXCLUDED.gold_badge_count,
-    silver_badge_count             = EXCLUDED.silver_badge_count,
-    bronze_badge_count             = EXCLUDED.bronze_badge_count,
-    is_employee                    = EXCLUDED.is_employee,
-    stackoverflow_created_at       = EXCLUDED.stackoverflow_created_at,
-    stackoverflow_last_accessed_at = EXCLUDED.stackoverflow_last_accessed_at,
-    stackoverflow_last_modified_at = EXCLUDED.stackoverflow_last_modified_at,
-    raw_payload                    = EXCLUDED.raw_payload,
-    last_mined_at                  = now()
-`
-
-type UpsertUserBatchResults struct {
-	br     pgx.BatchResults
-	tot    int
-	closed bool
-}
-
-type UpsertUserParams struct {
-	StackoverflowID             int64           `json:"stackoverflow_id"`
-	NetworkAccountID            *int64          `json:"network_account_id"`
-	DisplayName                 *string         `json:"display_name"`
-	UserType                    string          `json:"user_type"`
-	Location                    *string         `json:"location"`
-	WebsiteURL                  *string         `json:"website_url"`
-	ProfileURL                  *string         `json:"profile_url"`
-	AboutMe                     *string         `json:"about_me"`
-	Reputation                  *int32          `json:"reputation"`
-	AcceptRate                  *int32          `json:"accept_rate"`
-	QuestionCount               *int32          `json:"question_count"`
-	AnswerCount                 *int32          `json:"answer_count"`
-	ViewCount                   *int32          `json:"view_count"`
-	UpVoteCount                 *int32          `json:"up_vote_count"`
-	DownVoteCount               *int32          `json:"down_vote_count"`
-	GoldBadgeCount              *int32          `json:"gold_badge_count"`
-	SilverBadgeCount            *int32          `json:"silver_badge_count"`
-	BronzeBadgeCount            *int32          `json:"bronze_badge_count"`
-	IsEmployee                  *bool           `json:"is_employee"`
-	StackoverflowCreatedAt      *time.Time      `json:"stackoverflow_created_at"`
-	StackoverflowLastAccessedAt *time.Time      `json:"stackoverflow_last_accessed_at"`
-	StackoverflowLastModifiedAt *time.Time      `json:"stackoverflow_last_modified_at"`
-	RawPayload                  json.RawMessage `json:"raw_payload"`
-}
-
-// A full profile: the latest snapshot wins.
-func (q *Queries) UpsertUser(ctx context.Context, arg []UpsertUserParams) *UpsertUserBatchResults {
-	batch := &pgx.Batch{}
-	for _, a := range arg {
-		vals := []interface{}{
-			a.StackoverflowID,
-			a.NetworkAccountID,
-			a.DisplayName,
-			a.UserType,
-			a.Location,
-			a.WebsiteURL,
-			a.ProfileURL,
-			a.AboutMe,
-			a.Reputation,
-			a.AcceptRate,
-			a.QuestionCount,
-			a.AnswerCount,
-			a.ViewCount,
-			a.UpVoteCount,
-			a.DownVoteCount,
-			a.GoldBadgeCount,
-			a.SilverBadgeCount,
-			a.BronzeBadgeCount,
-			a.IsEmployee,
-			a.StackoverflowCreatedAt,
-			a.StackoverflowLastAccessedAt,
-			a.StackoverflowLastModifiedAt,
-			a.RawPayload,
-		}
-		batch.Queue(upsertUser, vals...)
-	}
-	br := q.db.SendBatch(ctx, batch)
-	return &UpsertUserBatchResults{br, len(arg), false}
-}
-
-func (b *UpsertUserBatchResults) Exec(f func(int, error)) {
-	defer b.br.Close()
-	for t := 0; t < b.tot; t++ {
-		if b.closed {
-			if f != nil {
-				f(t, ErrBatchAlreadyClosed)
-			}
-			continue
-		}
-		_, err := b.br.Exec()
-		if f != nil {
-			f(t, err)
-		}
-	}
-}
-
-func (b *UpsertUserBatchResults) Close() error {
 	b.closed = true
 	return b.br.Close()
 }

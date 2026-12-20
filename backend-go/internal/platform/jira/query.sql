@@ -247,10 +247,14 @@ SELECT greatest(
 ) AS last_mined_at;
 
 -- name: DashboardActivity :many
--- Events per interval up to until, one series per event. There is no since
--- bound: the dashboard's cumulative graph needs the history before it.
+-- Events per interval up to until, one series per event. Everything before since
+-- falls in one bucket just before since's (platform.BuildGraphs): it
+-- starts the cumulative graphs, and stays out of the per-interval ones even
+-- when since is mid-interval.
 SELECT 'issues_created'::text AS series,
-       date_trunc(sqlc.arg(interval)::text, jira_created_at, 'UTC')::timestamptz AS bucket,
+       CASE WHEN jira_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, jira_created_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS value
 FROM jira_issues
 WHERE (sqlc.narg(site_id)::bigint IS NULL
@@ -258,7 +262,9 @@ WHERE (sqlc.narg(site_id)::bigint IS NULL
   AND (sqlc.narg(until)::timestamptz IS NULL OR jira_created_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'issues_resolved', date_trunc(sqlc.arg(interval)::text, jira_resolved_at, 'UTC')::timestamptz, count(*)
+SELECT 'issues_resolved', CASE WHEN jira_resolved_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, jira_resolved_at, 'UTC') END::timestamptz, count(*)
 FROM jira_issues
 WHERE jira_resolved_at IS NOT NULL
   AND (sqlc.narg(site_id)::bigint IS NULL
@@ -266,7 +272,9 @@ WHERE jira_resolved_at IS NOT NULL
   AND (sqlc.narg(until)::timestamptz IS NULL OR jira_resolved_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'comments', date_trunc(sqlc.arg(interval)::text, c.jira_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'comments', CASE WHEN c.jira_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, c.jira_created_at, 'UTC') END::timestamptz, count(*)
 FROM jira_issue_comments c
 JOIN jira_issues i ON i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
 WHERE (sqlc.narg(site_id)::bigint IS NULL

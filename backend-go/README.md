@@ -570,6 +570,32 @@ Sites and projects are listed by the `sites` and `projects`
   started during a deletion waits for it to finish.
 - Reading the parts needs any role; removing needs admin.
 
+### Managing Stack Overflow tags (admin)
+
+```sh
+curl -b cookies http://localhost:8000/api/stackoverflow/tags/go/data
+# {"tag": {"name": "go", "question_count": 73000, …}, "parts": [
+#   {"platform": "stackoverflow", "key": "questions", "label": "Questions", "item_count": 1200, "shared_count": 40, …}, …]}
+
+curl -b cookies -X DELETE http://localhost:8000/api/stackoverflow/tags/go/data/comments   # returns what remains
+curl -b cookies -X DELETE http://localhost:8000/api/stackoverflow/tags/go                 # 204
+```
+
+Tags are listed by the `tags` [dataset](#previews-and-exports). Encode
+`+` and `#` in tag names (`c%2B%2B`, `c%23`).
+
+- **Parts:** `questions` (the questions with the tag; removing them removes
+  their answers and comments too), `answers` (with the comments on them)
+  and `comments`.
+- **Tags share questions.** A question with another collected tag counts in
+  `shared_count`; removing a part, or deleting the tag, keeps it with
+  everything under it for that tag.
+- **Users follow their posts:** removing data also deletes the users no
+  remaining post refers to.
+- Both are refused with **409** while any job of the tag is queued or
+  running. Wait for its collections, or cancel them.
+- Reading the parts needs any role; removing needs admin.
+
 ### Reading mined data
 
 | Endpoint | Returns |
@@ -584,6 +610,7 @@ with its nested data:
 | `GET /api/repositories/{id}` | One registered repository and the forges that host it |
 | `GET /api/repositories/{id}/data` | What was mined for it, part by part (see [Managing repositories](#managing-repositories-admin)) |
 | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data` | What was mined for a Jira project, part by part (see [Managing Jira projects](#managing-jira-projects-admin)) |
+| `GET /api/stackoverflow/tags/{tag}/data` | What was mined for a Stack Overflow tag, part by part (see [Managing Stack Overflow tags](#managing-stack-overflow-tags-admin)) |
 | `GET /api/repositories/{id}/commits/{sha}?diffs=` | One commit with its changed files; with `diffs=true`, each file's diff too, once mined |
 | `GET /api/github/repositories/{id}` | GitHub repository metadata, plus `contributor_count` computed from the mined commits (`null` until they are mined) |
 | `GET /api/github/repositories/{id}/issues/{number}` | One issue or pull request with its comments and timeline events |
@@ -595,7 +622,7 @@ with its nested data:
 ### Dashboards
 
 Every platform with a dashboard (`has_dashboard` in `GET /api/platforms`;
-today `git`, `github` and `jira`) serves it in the same format:
+today `git`, `github`, `jira` and `stackoverflow`) serves it in the same format:
 
 ```sh
 curl -b cookies 'http://localhost:8000/api/github/dashboard?entity=1&since=2024-01-01T00:00:00Z'
@@ -617,7 +644,8 @@ curl -b cookies 'http://localhost:8000/api/github/dashboard/date-range?entity=1'
 ```
 
 - `entity` scopes the dashboard (a repository ID for git and GitHub, a
-  project as `<site_id>:<jira_id>` for Jira). Without
+  project as `<site_id>:<jira_id>` for Jira, a tag name for Stack Overflow).
+  Without
   it, the dashboard covers all of the platform's data and `entities` lists
   what it can be scoped to.
 - `since` (inclusive) and `until` (exclusive) are RFC 3339 times. Cards with
@@ -731,9 +759,10 @@ more than once.
   removing a site, a project or part of a project's data. Tested against a
   simulated site so far, not yet a live one.
 - **Stack Overflow** (Stack Exchange API): questions of tags with their
-  answers and comments, and the profiles of the users involved. Tested
-  against a simulated API so far; no dashboard or data removal yet.
-- **Dashboards:** cards and time-series graphs for git, GitHub and Jira, in a
+  answers and comments, and the profiles of the users involved; removing a
+  tag or part of a tag's data. Tested against a simulated API so far.
+- **Dashboards:** cards and time-series graphs for git, GitHub, Jira and
+  Stack Overflow, in a
   format shared by all platforms.
 - **Previews and exports:** every git, GitHub, Jira and Stack Overflow table, with filters,
   search and sorting, as JSON pages or CSV, JSON and JSON Lines downloads.

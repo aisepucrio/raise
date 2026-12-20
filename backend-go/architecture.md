@@ -198,7 +198,7 @@ Capabilities are optional interfaces, checked with type assertions:
 | github | ✓ | ✓ | | ✓ | ✓ | ✓ | |
 | gitlab | ✓ | ✓ | | ✓ | | | |
 | jira | ✓ | ✓ | ✓ | | ✓ | ✓ | |
-| stackoverflow | ✓ | ✓ | ✓ | | | ✓ | |
+| stackoverflow | ✓ | ✓ | ✓ | | ✓ | ✓ | |
 
 ### 4.2 Package shape
 
@@ -393,11 +393,37 @@ POST /api/collections {platform:"stackoverflow", parameters:{tags, created_since
 - **Users follow the data.** User cards embedded in posts are stored as they
   are seen. With `users: true`, each page enqueues `fetch_users` for its
   users that have no profile yet, in the same transaction, like GitHub's
-  `users` (§5.3); concurrent pages can request the same user. Profiles
-  fetched earlier aren't refreshed, and deleted users are requested again on
-  each run.
-- **Reads** go through the datasets (§9.2). There is no dashboard and no
-  data removal yet (§12).
+  `users` (§5.3); concurrent pages can request the same user. A profile only
+  updates its user's row: a user removed (with its last post) while the
+  fetch was queued isn't recreated. Profiles fetched earlier aren't
+  refreshed, and deleted users are requested again on each run.
+- **Reads** go through the dashboard (§9.1) and the datasets (§9.2); the
+  only Stack Overflow-specific endpoints remove data.
+- **Removing data**, as for Jira projects (`handlers.go`): admins delete a
+  tag or one of its parts (`GET /api/stackoverflow/tags/{tag}/data`):
+  `questions`, which removes their answers and comments too, `answers`
+  (with the comments on them) and `comments`. A question can carry several
+  tags, so a removal keeps the questions that also have another collected
+  tag (`shared_count`), with everything under them, for that tag.
+  Collections of other tags keep running, so a removal locks the tag's
+  unshared questions, then rechecks them in a new statement: a question a
+  collection made shared meanwhile is kept, even for a tag collected after
+  the removal started. The rows under a question are deleted by question ID
+  while it is locked; a collection writes them only after locking the
+  question. Users belong to posts, not to a tag: the deletes return the users
+  the removed rows referred to, and only those that no remaining post refers
+  to (owner or comment reply target) are deleted, again locked first and
+  checked in a new statement. Owner and reply-target indexes keep the check
+  to a few index probes per user. Removals lock questions then users, while
+  collections lock users then questions, so the two can deadlock; a removal
+  that loses is retried (a collection's job is retried by River). Removals
+  refuse with 409 while any job whose args contain the tag is unfinished
+  (`plan_tag`, `list_questions`; `fetch_users` only updates users that still
+  exist). The check and the deletion hold the tag's advisory lock
+  exclusively, which `StartCollection` takes shared for each tag (in sorted order). Whether a
+  question is shared depends on which other tags exist, so deletions also
+  hold one platform-wide lock exclusively: two tags deleted at once could
+  otherwise each keep a question for the other.
 
 ---
 
@@ -618,7 +644,8 @@ with what is nested in it. Everything runs in one transaction.
   order, before upserting any repository row), so a collection can't enqueue
   jobs between the idle check and the deletion.
 - **Jira** removes sites, projects and project parts the same way, with the
-  same `platform.DataPart` shape (§4.4).
+  same `platform.DataPart` shape (§4.4), and **Stack Overflow** tags and
+  their parts (§4.5).
 
 ---
 
@@ -826,9 +853,10 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | credentials | `GET/POST /api/credentials`, `POST /api/credentials/{id}/test`, `DELETE /api/credentials/{id}` |
 | collections | `POST/GET /api/collections`, `GET /api/collections/{id}`, `GET /api/collections/{id}/errors`, `POST /api/collections/{id}/cancel` |
 | git | `POST /api/repositories`, `GET/DELETE /api/repositories/{id}`, `GET /api/repositories/{id}/commits/{sha}`, `GET /api/repositories/{id}/data`, `DELETE /api/repositories/{id}/data/{platform}/{key}` (§5.4) |
-| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira` |
+| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira`, `stackoverflow` |
 | preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira`, `stackoverflow` |
 | jira | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}/data/{key}`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}`, `DELETE /api/jira/sites/{site_id}` (§4.4) |
+| stackoverflow | `GET /api/stackoverflow/tags/{tag}/data`, `DELETE /api/stackoverflow/tags/{tag}/data/{key}`, `DELETE /api/stackoverflow/tags/{tag}` (§4.5) |
 | github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}` |
 | health | `GET /healthz` |
 
@@ -869,7 +897,7 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
 
 - **Entity.** The thing a dashboard can be scoped to, by its ID as a string:
   a repository for git and GitHub, a project for Jira (`<site_id>:<jira_id>`),
-  later a Stack Overflow tag. Unscoped, the dashboard covers all of the platform's data and lists the
+  a tag (by name) for Stack Overflow. Unscoped, the dashboard covers all of the platform's data and lists the
   entities (`{id, name}`) for a selector. An unknown entity is a 404, a
   malformed one a 422.
 - **Window.** `since` is inclusive and `until` exclusive (RFC 3339). Each
@@ -894,13 +922,18 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
   fields) into `platform.Points`, keyed by series, then calls
   `platform.BuildGraphs` with `GraphSpec`s that name the series. The same
   series can appear in several graphs, per interval in one and cumulative in
-  another, so queries skip the `since` bound and `BuildGraphs` trims it.
+  another, so queries skip the `since` bound and `BuildGraphs` trims it. The
+  first bucket starts at `since` truncated to the interval, so queries put
+  every row before `since` in one bucket just before that one: it starts the
+  cumulative totals and stays out of the activity even when `since` falls
+  mid-interval.
 
 | Platform | Window applies to (and date range of) | Cards | Graphs |
 |---|---|---|---|
 | git | commits' `authored_at` | repositories (unscoped), commits, authors (distinct lower-cased emails), lines added and deleted, first and last `authored_at`, branches, tags | activity (commits, active authors), total commits (cumulative), churn (lines added, deleted) |
 | github | `github_created_at`; `authored_at` for contributors. The date range covers issues (pull requests included) and releases | repositories (unscoped), issues, open issues, pull requests, open and merged pull requests, releases, contributors (as `contributor_count`, §5.3), stars, forks, watchers (snapshots, summed when unscoped) | activity (issues opened and closed, pull requests opened and merged, releases), totals (issues, pull requests; cumulative) |
 | jira | issues' `jira_created_at`; comments' own `jira_created_at` | projects (unscoped), issues, open issues (not in a done status now), resolved issues, comments, reporters, time spent (hours) | activity (issues created and resolved, comments), totals (issues created and resolved; cumulative) |
+| stackoverflow | each post's own `stackoverflow_created_at`; a tag's answers and comments are those under its questions. The date range covers questions | tags (unscoped), questions, answered questions (`is_answered`), answers, accepted answers, comments, participants (distinct users who asked, answered or commented) | activity (questions, answers, comments), totals (questions, answers; cumulative) |
 
 Commits shared between repositories (forks) count once in unscoped totals.
 "Open" counts are items created in the window that are open now.
@@ -1098,8 +1131,26 @@ collection and one 1,118-commit spf13/cobra collection):
   filters and the completeness of embedded answers and comments were checked
   against the live API. **Not yet run as a collection against the live
   API.**
-- Frontend (frontend/ARCHITECTURE.md §9): the GitHub and Jira screens,
-  login, user management, credential management, password change and the
+- Stack Overflow dashboard and data removal (§4.5, §9.1): against
+  PostgreSQL (`TestTagRemoval`), and end to end through the API with seeded
+  tags: the tag scope, window, graphs and date range were as seeded, an
+  unknown tag a 404 and a malformed one a 422; removing a tag's answers
+  removed the comments on them; deleting a tag kept a question it shared
+  with another collected tag (with its answer) and deleted the users only
+  its removed posts referred to; a queued collection of the tag produced a
+  409 and a viewer's delete a 403. Against PostgreSQL, a removal keeps a
+  question a concurrent collection of another tag makes shared
+  (`TestRemovalKeepsQuestionSharedMeanwhile`), deletes only users that lost
+  their last reference (`TestRemovalDeletesOnlyUsersWithoutReferences`), and
+  a queued profile fetch doesn't recreate a removed user
+  (`TestProfileDoesNotRecreateRemovedUser`). With 1.6M users and 1.4M posts,
+  removing a 900-question tag checked 8.7k candidate users in 56 ms; the
+  former table-wide check didn't finish in 120 s.
+- Dashboard windows starting mid-interval (§9.1): activity leaves out data
+  before `since` while the totals start with it
+  (`TestActivityWindowStartsMidInterval`, and end to end against SQL counts).
+- Frontend (frontend/ARCHITECTURE.md §9): the GitHub, Jira and Stack
+  Overflow screens, login, user management, credential management, password change and the
   collections (Jobs) screen use this API, served from one origin (Vite's dev
   proxy, or nginx).
 
@@ -1110,17 +1161,14 @@ TODO, in rough priority order:
   `dev-status` responses are undocumented.
 - Run a Stack Overflow collection against the live API with a real key,
   and record the result above.
-- Stack Overflow dashboard (entity: a tag) and data removal (a tag's
-  questions), like Jira's.
 - Stack Overflow: comments, votes and deleted answers on questions that
   weren't bumped are only refreshed by full runs (§4.5). An opt-in comment
   sweep (`/questions/{ids}/comments` with `fromdate`) could add new comments
   to incremental runs, at a request per 100 stored posts.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Frontend: Stack Overflow's screens. Its collections and datasets exist;
-  the overview waits for the dashboard (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are not
-  planned.
+- Frontend: an API-key screen and detail views are not planned
+  (frontend/ARCHITECTURE.md §9).
 
 ---
 

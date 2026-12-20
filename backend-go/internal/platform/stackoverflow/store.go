@@ -156,9 +156,9 @@ func tagRow(t restTag) sqlc.UpsertTagParams {
 	}
 }
 
-func userRow(u node[restUser]) sqlc.UpsertUserParams {
+func userRow(u node[restUser]) sqlc.UpdateUserProfileParams {
 	v := u.V
-	row := sqlc.UpsertUserParams{
+	row := sqlc.UpdateUserProfileParams{
 		StackoverflowID: v.UserID, NetworkAccountID: v.AccountID, DisplayName: v.DisplayName, UserType: v.UserType,
 		Location: emptyToNil(v.Location), WebsiteURL: emptyToNil(v.WebsiteURL), ProfileURL: v.Link,
 		AboutMe: emptyToNil(v.AboutMe), Reputation: v.Reputation, AcceptRate: v.AcceptRate,
@@ -171,6 +171,20 @@ func userRow(u node[restUser]) sqlc.UpsertUserParams {
 		row.GoldBadgeCount, row.SilverBadgeCount, row.BronzeBadgeCount = &b.Gold, &b.Silver, &b.Bronze
 	}
 	return row
+}
+
+// writeProfiles stores full profiles over the users' cards, in ID order
+// like the cards. A user deleted since the profile was requested, with the
+// last post that referred to it, isn't recreated.
+func writeProfiles(ctx context.Context, q *sqlc.Queries, users []node[restUser]) error {
+	rows := make([]sqlc.UpdateUserProfileParams, len(users))
+	for i, u := range users {
+		rows[i] = userRow(u)
+	}
+	slices.SortFunc(rows, func(x, y sqlc.UpdateUserProfileParams) int {
+		return cmp.Compare(x.StackoverflowID, y.StackoverflowID)
+	})
+	return execBatch(ctx, q.UpdateUserProfile, rows)
 }
 
 // batch accumulates the rows of one page of questions, and writes them in

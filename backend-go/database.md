@@ -1018,14 +1018,16 @@ every key.
   snapshot.
 - **Users** are filled from the user cards embedded in posts (a few fields)
   and, with `users: true`, from full profiles. Deleted users have no ID, so
-  their posts' `owner_stackoverflow_id` is `NULL`.
+  their posts' `owner_stackoverflow_id` is `NULL`. Removing a tag's data
+  deletes the users no remaining post refers to; the owner and reply-target
+  indexes serve that check.
 
 ### `stackoverflow_questions` ✅
 
 | Column | Type | Null | Description |
 |---|---|:-:|---|
 | `stackoverflow_id` | `bigint` | | Primary key (question ID) |
-| `owner_stackoverflow_id` | `bigint` | ✓ | Asking user; `NULL` for deleted users |
+| `owner_stackoverflow_id` | `bigint` | ✓ | Asking user; `NULL` for deleted users. Indexed |
 | `title` | `text` | | |
 | `body_html`, `body_markdown` | `text` | | |
 | `link` | `text` | | |
@@ -1046,7 +1048,7 @@ every key.
 |---|---|:-:|---|
 | `stackoverflow_id` | `bigint` | | Primary key (answer ID) |
 | `question_stackoverflow_id` | `bigint` | | Indexed |
-| `owner_stackoverflow_id` | `bigint` | ✓ | |
+| `owner_stackoverflow_id` | `bigint` | ✓ | Indexed |
 | `body_html`, `body_markdown` | `text` | | |
 | `link` | `text` | | |
 | `score`, `up_vote_count`, `down_vote_count`, `comment_count` | `integer` | | |
@@ -1064,7 +1066,7 @@ every key.
 | `question_stackoverflow_id` | `bigint` | | The question the comment is under, also for comments on its answers. Indexed |
 | `post_type` | `text` | | `question` or `answer` |
 | `post_stackoverflow_id` | `bigint` | | The commented post. Indexed |
-| `owner_stackoverflow_id`, `reply_to_stackoverflow_id` | `bigint` | ✓ | |
+| `owner_stackoverflow_id`, `reply_to_stackoverflow_id` | `bigint` | ✓ | Each indexed |
 | `body_html`, `body_markdown` | `text` | | |
 | `score` | `integer` | | |
 | `is_edited` | `boolean` | | |
@@ -1091,7 +1093,7 @@ The tags collections were run for (questions' other tags are only in
 A row is created from the first user card seen. Cards set `network_account_id`,
 `display_name`, `user_type`, `profile_url`, `reputation` and `accept_rate`, and
 never clear the other columns; with `users: true` the full profile fills the
-rest. A `NULL` `stackoverflow_created_at` means the profile wasn't fetched.
+rest (it only updates an existing row). A `NULL` `stackoverflow_created_at` means the profile wasn't fetched.
 
 | Column | Type | Null | Description |
 |---|---|:-:|---|

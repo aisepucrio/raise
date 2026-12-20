@@ -30,38 +30,35 @@ ON CONFLICT (stackoverflow_id) DO UPDATE SET
                               THEN EXCLUDED.raw_payload ELSE stackoverflow_users.raw_payload END,
     last_mined_at      = now();
 
--- name: UpsertUser :batchexec
--- A full profile: the latest snapshot wins.
-INSERT INTO stackoverflow_users (
-    stackoverflow_id, network_account_id, display_name, user_type, location, website_url, profile_url, about_me,
-    reputation, accept_rate, question_count, answer_count, view_count, up_vote_count, down_vote_count,
-    gold_badge_count, silver_badge_count, bronze_badge_count, is_employee, stackoverflow_created_at,
-    stackoverflow_last_accessed_at, stackoverflow_last_modified_at, raw_payload
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
-ON CONFLICT (stackoverflow_id) DO UPDATE SET
-    network_account_id             = EXCLUDED.network_account_id,
-    display_name                   = EXCLUDED.display_name,
-    user_type                      = EXCLUDED.user_type,
-    location                       = EXCLUDED.location,
-    website_url                    = EXCLUDED.website_url,
-    profile_url                    = EXCLUDED.profile_url,
-    about_me                       = EXCLUDED.about_me,
-    reputation                     = EXCLUDED.reputation,
-    accept_rate                    = EXCLUDED.accept_rate,
-    question_count                 = EXCLUDED.question_count,
-    answer_count                   = EXCLUDED.answer_count,
-    view_count                     = EXCLUDED.view_count,
-    up_vote_count                  = EXCLUDED.up_vote_count,
-    down_vote_count                = EXCLUDED.down_vote_count,
-    gold_badge_count               = EXCLUDED.gold_badge_count,
-    silver_badge_count             = EXCLUDED.silver_badge_count,
-    bronze_badge_count             = EXCLUDED.bronze_badge_count,
-    is_employee                    = EXCLUDED.is_employee,
-    stackoverflow_created_at       = EXCLUDED.stackoverflow_created_at,
-    stackoverflow_last_accessed_at = EXCLUDED.stackoverflow_last_accessed_at,
-    stackoverflow_last_modified_at = EXCLUDED.stackoverflow_last_modified_at,
-    raw_payload                    = EXCLUDED.raw_payload,
-    last_mined_at                  = now();
+-- name: UpdateUserProfile :batchexec
+-- A full profile: the latest snapshot wins. It only updates: profiles are
+-- fetched for users already stored from a card, and a user deleted since
+-- (with the last post that referred to it, handlers.go) stays deleted.
+UPDATE stackoverflow_users SET
+    network_account_id             = $2,
+    display_name                   = $3,
+    user_type                      = $4,
+    location                       = $5,
+    website_url                    = $6,
+    profile_url                    = $7,
+    about_me                       = $8,
+    reputation                     = $9,
+    accept_rate                    = $10,
+    question_count                 = $11,
+    answer_count                   = $12,
+    view_count                     = $13,
+    up_vote_count                  = $14,
+    down_vote_count                = $15,
+    gold_badge_count               = $16,
+    silver_badge_count             = $17,
+    bronze_badge_count             = $18,
+    is_employee                    = $19,
+    stackoverflow_created_at       = $20,
+    stackoverflow_last_accessed_at = $21,
+    stackoverflow_last_modified_at = $22,
+    raw_payload                    = $23,
+    last_mined_at                  = now()
+WHERE stackoverflow_id = $1;
 
 -- name: UsersWithoutProfile :many
 -- Of ids, the users whose full profile hasn't been fetched.
@@ -170,3 +167,207 @@ WHERE question_stackoverflow_id = @question_id AND stackoverflow_id <> ALL(@keep
 -- The same for the comments under a question and its answers.
 DELETE FROM stackoverflow_comments
 WHERE question_stackoverflow_id = @question_id AND stackoverflow_id <> ALL(@keep_ids::bigint[]);
+
+-- Dashboard (dashboard.go). The entity is a tag: its questions are those
+-- whose tag_names contain it, and answers and comments are their
+-- question's. The window applies to each row's own stackoverflow_created_at.
+
+-- name: ListDashboardEntities :many
+-- Collected tags, optionally one of them.
+SELECT name FROM stackoverflow_tags
+WHERE sqlc.narg(name)::text IS NULL OR name = sqlc.narg(name)
+ORDER BY name;
+
+-- name: DashboardCounts :one
+-- Questions created in the window, and the answers and comments under the
+-- tag's questions created in it. Participants are the distinct users who
+-- asked, answered or commented in the window.
+WITH questions AS (
+    SELECT stackoverflow_id, owner_stackoverflow_id, is_answered, stackoverflow_created_at
+    FROM stackoverflow_questions
+    WHERE sqlc.narg(tag)::text IS NULL OR tag_names @> ARRAY[sqlc.narg(tag)::text]
+), windowed_questions AS (
+    SELECT * FROM questions
+    WHERE (sqlc.narg(since)::timestamptz IS NULL OR stackoverflow_created_at >= sqlc.narg(since))
+      AND (sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until))
+), answers AS (
+    SELECT owner_stackoverflow_id, is_accepted FROM stackoverflow_answers
+    WHERE (sqlc.narg(tag)::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+      AND (sqlc.narg(since)::timestamptz IS NULL OR stackoverflow_created_at >= sqlc.narg(since))
+      AND (sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until))
+), comments AS (
+    SELECT owner_stackoverflow_id FROM stackoverflow_comments
+    WHERE (sqlc.narg(tag)::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+      AND (sqlc.narg(since)::timestamptz IS NULL OR stackoverflow_created_at >= sqlc.narg(since))
+      AND (sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until))
+)
+SELECT
+    (SELECT count(*) FROM windowed_questions) AS question_count,
+    (SELECT count(*) FROM windowed_questions WHERE is_answered) AS answered_question_count,
+    (SELECT count(*) FROM answers) AS answer_count,
+    (SELECT count(*) FROM answers WHERE is_accepted) AS accepted_answer_count,
+    (SELECT count(*) FROM comments) AS comment_count,
+    (SELECT count(*) FROM (
+        SELECT owner_stackoverflow_id FROM windowed_questions
+        UNION SELECT owner_stackoverflow_id FROM answers
+        UNION SELECT owner_stackoverflow_id FROM comments
+    ) u WHERE owner_stackoverflow_id IS NOT NULL) AS participant_count;
+
+-- name: DashboardDateRange :one
+SELECT least(min(stackoverflow_created_at), NULL) AS first_at, greatest(max(stackoverflow_created_at), NULL) AS last_at
+FROM stackoverflow_questions
+WHERE sqlc.narg(tag)::text IS NULL OR tag_names @> ARRAY[sqlc.narg(tag)::text];
+
+-- name: DashboardLastMinedAt :one
+SELECT greatest(
+    (SELECT max(last_mined_at) FROM stackoverflow_tags
+     WHERE sqlc.narg(tag)::text IS NULL OR name = sqlc.narg(tag)),
+    (SELECT max(last_mined_at) FROM stackoverflow_questions
+     WHERE sqlc.narg(tag)::text IS NULL OR tag_names @> ARRAY[sqlc.narg(tag)::text])
+) AS last_mined_at;
+
+-- name: DashboardActivity :many
+-- Posts per interval up to until, one series per kind. Everything before since
+-- falls in one bucket just before since's (platform.BuildGraphs): it
+-- starts the cumulative graphs, and stays out of the per-interval ones even
+-- when since is mid-interval.
+WITH questions AS (
+    SELECT stackoverflow_id, stackoverflow_created_at FROM stackoverflow_questions
+    WHERE sqlc.narg(tag)::text IS NULL OR tag_names @> ARRAY[sqlc.narg(tag)::text]
+)
+SELECT 'questions'::text AS series,
+       CASE WHEN stackoverflow_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, stackoverflow_created_at, 'UTC') END::timestamptz AS bucket,
+       count(*) AS value
+FROM questions
+WHERE sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until)
+GROUP BY 2
+UNION ALL
+SELECT 'answers', CASE WHEN stackoverflow_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, stackoverflow_created_at, 'UTC') END::timestamptz, count(*)
+FROM stackoverflow_answers
+WHERE (sqlc.narg(tag)::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+  AND (sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until))
+GROUP BY 2
+UNION ALL
+SELECT 'comments', CASE WHEN stackoverflow_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, stackoverflow_created_at, 'UTC') END::timestamptz, count(*)
+FROM stackoverflow_comments
+WHERE (sqlc.narg(tag)::text IS NULL OR question_stackoverflow_id IN (SELECT stackoverflow_id FROM questions))
+  AND (sqlc.narg(until)::timestamptz IS NULL OR stackoverflow_created_at < sqlc.narg(until))
+GROUP BY 2;
+
+-- Removing data (handlers.go). A tag's questions are shared when they also
+-- carry another collected tag (a row of stackoverflow_tags): removing the
+-- tag's data keeps them, with everything under them, for that tag.
+
+-- name: GetTag :one
+SELECT name, question_count, first_mined_at, last_mined_at FROM stackoverflow_tags WHERE name = $1;
+
+-- name: TagDataCounts :one
+-- What was mined for a tag, part by part, with how much of it is shared.
+WITH others AS (
+    SELECT coalesce(array_agg(name), '{}')::text[] AS names FROM stackoverflow_tags WHERE name <> sqlc.arg(tag)::text
+), questions AS (
+    SELECT q.stackoverflow_id, q.last_mined_at, q.tag_names && (SELECT names FROM others) AS shared
+    FROM stackoverflow_questions q
+    WHERE q.tag_names @> ARRAY[sqlc.arg(tag)::text]
+), answers AS (
+    SELECT a.last_mined_at, q.shared FROM stackoverflow_answers a
+    JOIN questions q ON q.stackoverflow_id = a.question_stackoverflow_id
+), comments AS (
+    SELECT c.last_mined_at, q.shared FROM stackoverflow_comments c
+    JOIN questions q ON q.stackoverflow_id = c.question_stackoverflow_id
+)
+SELECT
+    (SELECT count(*) FROM questions) AS question_count,
+    (SELECT count(*) FROM questions WHERE shared) AS question_shared_count,
+    (SELECT max(last_mined_at) FROM questions) AS question_last_mined_at,
+    (SELECT count(*) FROM answers) AS answer_count,
+    (SELECT count(*) FROM answers WHERE shared) AS answer_shared_count,
+    (SELECT max(last_mined_at) FROM answers) AS answer_last_mined_at,
+    (SELECT count(*) FROM comments) AS comment_count,
+    (SELECT count(*) FROM comments WHERE shared) AS comment_shared_count,
+    (SELECT max(last_mined_at) FROM comments) AS comment_last_mined_at;
+
+-- Removing runs these in one transaction, each a statement of its own: in
+-- READ COMMITTED every statement sees what committed before it started.
+
+-- name: LockUnsharedTagQuestions :many
+-- Locks the tag's questions that no other collected tag has, in ID order.
+-- A question a collection of another tag has meanwhile rewritten with
+-- that tag is rechecked once its writer commits, and skipped.
+SELECT stackoverflow_id FROM stackoverflow_questions
+WHERE tag_names @> ARRAY[sqlc.arg(tag)::text]
+  AND NOT tag_names && (SELECT coalesce(array_agg(name), '{}')::text[] FROM stackoverflow_tags
+                        WHERE name <> sqlc.arg(tag)::text)
+ORDER BY stackoverflow_id
+FOR UPDATE;
+
+-- name: UnsharedQuestionIDs :many
+-- Of the locked questions, those still unshared. The recheck is a new
+-- statement so it sees tags collected after the lock was requested, which
+-- the lock's recheck doesn't (its tag list is from when it started).
+SELECT stackoverflow_id FROM stackoverflow_questions
+WHERE stackoverflow_id = ANY(@question_ids::bigint[])
+  AND tag_names @> ARRAY[sqlc.arg(tag)::text]
+  AND NOT tag_names && (SELECT coalesce(array_agg(name), '{}')::text[] FROM stackoverflow_tags
+                        WHERE name <> sqlc.arg(tag)::text)
+ORDER BY stackoverflow_id;
+
+-- The deletes return the users the deleted rows referred to: the only ones
+-- that can have lost their last reference.
+
+-- name: DeleteQuestions :many
+DELETE FROM stackoverflow_questions WHERE stackoverflow_id = ANY(@question_ids::bigint[])
+RETURNING owner_stackoverflow_id AS user_id;
+
+-- name: DeleteQuestionAnswers :many
+-- The answers under the questions, with the comments on them.
+WITH answers AS (
+    DELETE FROM stackoverflow_answers WHERE question_stackoverflow_id = ANY(@question_ids::bigint[])
+    RETURNING owner_stackoverflow_id
+), comments AS (
+    DELETE FROM stackoverflow_comments
+    WHERE question_stackoverflow_id = ANY(@question_ids::bigint[]) AND post_type = 'answer'
+    RETURNING owner_stackoverflow_id, reply_to_stackoverflow_id
+)
+SELECT owner_stackoverflow_id AS user_id FROM answers
+UNION SELECT owner_stackoverflow_id FROM comments
+UNION SELECT reply_to_stackoverflow_id FROM comments;
+
+-- name: DeleteQuestionComments :many
+-- Every comment under the questions, on them or on their answers.
+WITH comments AS (
+    DELETE FROM stackoverflow_comments WHERE question_stackoverflow_id = ANY(@question_ids::bigint[])
+    RETURNING owner_stackoverflow_id, reply_to_stackoverflow_id
+)
+SELECT owner_stackoverflow_id AS user_id FROM comments
+UNION SELECT reply_to_stackoverflow_id FROM comments;
+
+-- name: LockUsers :exec
+-- Locks the users in ID order, the order collections write them in. Once
+-- locked, a collection that refers to one of them again waits, and
+-- recreates it after a deletion commits.
+SELECT stackoverflow_id FROM stackoverflow_users
+WHERE stackoverflow_id = ANY(@user_ids::bigint[])
+ORDER BY stackoverflow_id
+FOR UPDATE;
+
+-- name: DeleteUnreferencedUsers :exec
+-- Of the locked users, those no remaining post refers to, as question,
+-- answer or comment owner or as comment reply target. Run after LockUsers,
+-- in a new statement, it sees posts committed while it waited for the
+-- locks. Each check is a probe of its own owner index.
+DELETE FROM stackoverflow_users u
+WHERE u.stackoverflow_id = ANY(@user_ids::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_questions q WHERE q.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_answers a WHERE a.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_comments c WHERE c.owner_stackoverflow_id = u.stackoverflow_id)
+  AND NOT EXISTS (SELECT 1 FROM stackoverflow_comments c WHERE c.reply_to_stackoverflow_id = u.stackoverflow_id);
+
+-- name: DeleteTag :exec
+DELETE FROM stackoverflow_tags WHERE name = $1;

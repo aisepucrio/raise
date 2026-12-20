@@ -150,7 +150,8 @@ type Deps struct {
 }
 
 // DataPart is one kind of mined data that an admin can review and remove on
-// its own: a part of a git repository (git.Enricher) or of a Jira project.
+// its own: a part of a git repository (git.Enricher), of a Jira project or
+// of a Stack Overflow tag.
 type DataPart struct {
 	Platform    ID     `json:"platform"`
 	Key         string `json:"key" doc:"Unique within the platform; the path segment that removes it"`

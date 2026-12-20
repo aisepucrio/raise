@@ -43,6 +43,9 @@ CREATE TABLE stackoverflow_questions (
 );
 CREATE INDEX ON stackoverflow_questions USING gin (tag_names);
 CREATE INDEX ON stackoverflow_questions (stackoverflow_created_at);
+-- The owner and reply-target indexes find whether any post still refers to
+-- a user when posts are removed (DeleteUnreferencedUsers).
+CREATE INDEX ON stackoverflow_questions (owner_stackoverflow_id);
 
 CREATE TABLE stackoverflow_answers (
     stackoverflow_id               bigint      PRIMARY KEY,
@@ -65,6 +68,7 @@ CREATE TABLE stackoverflow_answers (
     last_mined_at                  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON stackoverflow_answers (question_stackoverflow_id);
+CREATE INDEX ON stackoverflow_answers (owner_stackoverflow_id);
 
 -- Comments on questions and answers. question_stackoverflow_id is the
 -- question the comment is under, also for comments on answers.
@@ -87,6 +91,8 @@ CREATE TABLE stackoverflow_comments (
 );
 CREATE INDEX ON stackoverflow_comments (question_stackoverflow_id);
 CREATE INDEX ON stackoverflow_comments (post_stackoverflow_id);
+CREATE INDEX ON stackoverflow_comments (owner_stackoverflow_id);
+CREATE INDEX ON stackoverflow_comments (reply_to_stackoverflow_id);
 
 -- Users come from the user cards embedded in posts, which carry a few
 -- fields, and, with users: true, from full profiles. A NULL

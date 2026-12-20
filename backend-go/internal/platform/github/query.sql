@@ -535,10 +535,14 @@ SELECT greatest(
 ) AS last_mined_at;
 
 -- name: DashboardActivity :many
--- Events per interval up to until, one series per event. There is no since
--- bound: the dashboard's cumulative graph needs the history before it.
+-- Events per interval up to until, one series per event. Everything before since
+-- falls in one bucket just before since's (platform.BuildGraphs): it
+-- starts the cumulative graphs, and stays out of the per-interval ones even
+-- when since is mid-interval.
 SELECT 'issues_opened'::text AS series,
-       date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC')::timestamptz AS bucket,
+       CASE WHEN github_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS value
 FROM github_issues
 WHERE NOT is_pull_request
@@ -546,27 +550,35 @@ WHERE NOT is_pull_request
   AND (sqlc.narg(until)::timestamptz IS NULL OR github_created_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'issues_closed', date_trunc(sqlc.arg(interval)::text, github_closed_at, 'UTC')::timestamptz, count(*)
+SELECT 'issues_closed', CASE WHEN github_closed_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, github_closed_at, 'UTC') END::timestamptz, count(*)
 FROM github_issues
 WHERE NOT is_pull_request AND github_closed_at IS NOT NULL
   AND (sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id))
   AND (sqlc.narg(until)::timestamptz IS NULL OR github_closed_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'pull_requests_opened', date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'pull_requests_opened', CASE WHEN github_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC') END::timestamptz, count(*)
 FROM github_pull_requests
 WHERE (sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id))
   AND (sqlc.narg(until)::timestamptz IS NULL OR github_created_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'pull_requests_merged', date_trunc(sqlc.arg(interval)::text, github_merged_at, 'UTC')::timestamptz, count(*)
+SELECT 'pull_requests_merged', CASE WHEN github_merged_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, github_merged_at, 'UTC') END::timestamptz, count(*)
 FROM github_pull_requests
 WHERE is_merged AND github_merged_at IS NOT NULL
   AND (sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id))
   AND (sqlc.narg(until)::timestamptz IS NULL OR github_merged_at < sqlc.narg(until))
 GROUP BY 2
 UNION ALL
-SELECT 'releases', date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'releases', CASE WHEN github_created_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, github_created_at, 'UTC') END::timestamptz, count(*)
 FROM github_releases
 WHERE (sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id))
   AND (sqlc.narg(until)::timestamptz IS NULL OR github_created_at < sqlc.narg(until))

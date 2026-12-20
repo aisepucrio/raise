@@ -122,9 +122,13 @@ FROM repository_refs
 WHERE sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id);
 
 -- name: DashboardCommitActivity :many
--- Commits per interval up to until. There is no since bound: the dashboard's
--- cumulative graph needs the history before it.
-SELECT date_trunc(sqlc.arg(interval)::text, c.authored_at, 'UTC')::timestamptz AS bucket,
+-- Commits per interval up to until. Everything before since
+-- falls in one bucket just before since's (platform.BuildGraphs): it
+-- starts the cumulative graphs, and stays out of the per-interval ones even
+-- when since is mid-interval.
+SELECT CASE WHEN c.authored_at < sqlc.narg(since)::timestamptz
+            THEN date_trunc(sqlc.arg(interval)::text, sqlc.narg(since)::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc(sqlc.arg(interval)::text, c.authored_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS commit_count,
        count(DISTINCT lower(c.author_email)) AS author_count,
        coalesce(sum(c.lines_added), 0)::bigint AS lines_added,

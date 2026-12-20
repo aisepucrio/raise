@@ -11,7 +11,9 @@ import (
 )
 
 const dashboardCommitActivity = `-- name: DashboardCommitActivity :many
-SELECT date_trunc($1::text, c.authored_at, 'UTC')::timestamptz AS bucket,
+SELECT CASE WHEN c.authored_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, c.authored_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS commit_count,
        count(DISTINCT lower(c.author_email)) AS author_count,
        coalesce(sum(c.lines_added), 0)::bigint AS lines_added,
@@ -20,14 +22,15 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND ($2::bigint IS NULL OR rc.repository_id = $2)
+      AND ($3::bigint IS NULL OR rc.repository_id = $3)
 )
-  AND ($3::timestamptz IS NULL OR c.authored_at < $3)
+  AND ($4::timestamptz IS NULL OR c.authored_at < $4)
 GROUP BY 1
 ORDER BY 1
 `
 
 type DashboardCommitActivityParams struct {
+	Since        *time.Time `json:"since"`
 	Interval     string     `json:"interval"`
 	RepositoryID *int64     `json:"repository_id"`
 	Until        *time.Time `json:"until"`
@@ -41,10 +44,17 @@ type DashboardCommitActivityRow struct {
 	LinesDeleted int64     `json:"lines_deleted"`
 }
 
-// Commits per interval up to until. There is no since bound: the dashboard's
-// cumulative graph needs the history before it.
+// Commits per interval up to until. Everything before since
+// falls in one bucket just before since's (platform.BuildGraphs): it
+// starts the cumulative graphs, and stays out of the per-interval ones even
+// when since is mid-interval.
 func (q *Queries) DashboardCommitActivity(ctx context.Context, arg DashboardCommitActivityParams) ([]DashboardCommitActivityRow, error) {
-	rows, err := q.db.Query(ctx, dashboardCommitActivity, arg.Interval, arg.RepositoryID, arg.Until)
+	rows, err := q.db.Query(ctx, dashboardCommitActivity,
+		arg.Since,
+		arg.Interval,
+		arg.RepositoryID,
+		arg.Until,
+	)
 	if err != nil {
 		return nil, err
 	}

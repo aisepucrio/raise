@@ -71,7 +71,7 @@ func (p *Platform) DashboardGraphs(ctx context.Context, f platform.GraphFilter) 
 		return platform.DashboardGraphs{}, err
 	}
 	rows, err := p.q.DashboardActivity(ctx, sqlc.DashboardActivityParams{
-		Interval: string(f.Interval), RepositoryID: repoID, Until: f.Until,
+		Interval: string(f.Interval), RepositoryID: repoID, Since: f.Since, Until: f.Until,
 	})
 	if err != nil {
 		return platform.DashboardGraphs{}, err

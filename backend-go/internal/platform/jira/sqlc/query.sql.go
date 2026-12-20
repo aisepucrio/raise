@@ -13,32 +13,39 @@ import (
 
 const dashboardActivity = `-- name: DashboardActivity :many
 SELECT 'issues_created'::text AS series,
-       date_trunc($1::text, jira_created_at, 'UTC')::timestamptz AS bucket,
+       CASE WHEN jira_created_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, jira_created_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS value
 FROM jira_issues
-WHERE ($2::bigint IS NULL
-       OR (site_id = $2 AND project_jira_id = $3::text))
-  AND ($4::timestamptz IS NULL OR jira_created_at < $4)
+WHERE ($3::bigint IS NULL
+       OR (site_id = $3 AND project_jira_id = $4::text))
+  AND ($5::timestamptz IS NULL OR jira_created_at < $5)
 GROUP BY 2
 UNION ALL
-SELECT 'issues_resolved', date_trunc($1::text, jira_resolved_at, 'UTC')::timestamptz, count(*)
+SELECT 'issues_resolved', CASE WHEN jira_resolved_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, jira_resolved_at, 'UTC') END::timestamptz, count(*)
 FROM jira_issues
 WHERE jira_resolved_at IS NOT NULL
-  AND ($2::bigint IS NULL
-       OR (site_id = $2 AND project_jira_id = $3::text))
-  AND ($4::timestamptz IS NULL OR jira_resolved_at < $4)
+  AND ($3::bigint IS NULL
+       OR (site_id = $3 AND project_jira_id = $4::text))
+  AND ($5::timestamptz IS NULL OR jira_resolved_at < $5)
 GROUP BY 2
 UNION ALL
-SELECT 'comments', date_trunc($1::text, c.jira_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'comments', CASE WHEN c.jira_created_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, c.jira_created_at, 'UTC') END::timestamptz, count(*)
 FROM jira_issue_comments c
 JOIN jira_issues i ON i.site_id = c.site_id AND i.jira_id = c.issue_jira_id
-WHERE ($2::bigint IS NULL
-       OR (i.site_id = $2 AND i.project_jira_id = $3::text))
-  AND ($4::timestamptz IS NULL OR c.jira_created_at < $4)
+WHERE ($3::bigint IS NULL
+       OR (i.site_id = $3 AND i.project_jira_id = $4::text))
+  AND ($5::timestamptz IS NULL OR c.jira_created_at < $5)
 GROUP BY 2
 `
 
 type DashboardActivityParams struct {
+	Since         *time.Time `json:"since"`
 	Interval      string     `json:"interval"`
 	SiteID        *int64     `json:"site_id"`
 	ProjectJiraID *string    `json:"project_jira_id"`
@@ -51,10 +58,13 @@ type DashboardActivityRow struct {
 	Value  int64     `json:"value"`
 }
 
-// Events per interval up to until, one series per event. There is no since
-// bound: the dashboard's cumulative graph needs the history before it.
+// Events per interval up to until, one series per event. Everything before since
+// falls in one bucket just before since's (platform.BuildGraphs): it
+// starts the cumulative graphs, and stays out of the per-interval ones even
+// when since is mid-interval.
 func (q *Queries) DashboardActivity(ctx context.Context, arg DashboardActivityParams) ([]DashboardActivityRow, error) {
 	rows, err := q.db.Query(ctx, dashboardActivity,
+		arg.Since,
 		arg.Interval,
 		arg.SiteID,
 		arg.ProjectJiraID,

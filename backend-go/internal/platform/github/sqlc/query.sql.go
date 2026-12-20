@@ -37,43 +37,54 @@ func (q *Queries) CountContributors(ctx context.Context, repositoryID int64) (Co
 
 const dashboardActivity = `-- name: DashboardActivity :many
 SELECT 'issues_opened'::text AS series,
-       date_trunc($1::text, github_created_at, 'UTC')::timestamptz AS bucket,
+       CASE WHEN github_created_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, github_created_at, 'UTC') END::timestamptz AS bucket,
        count(*) AS value
 FROM github_issues
 WHERE NOT is_pull_request
-  AND ($2::bigint IS NULL OR repository_id = $2)
-  AND ($3::timestamptz IS NULL OR github_created_at < $3)
+  AND ($3::bigint IS NULL OR repository_id = $3)
+  AND ($4::timestamptz IS NULL OR github_created_at < $4)
 GROUP BY 2
 UNION ALL
-SELECT 'issues_closed', date_trunc($1::text, github_closed_at, 'UTC')::timestamptz, count(*)
+SELECT 'issues_closed', CASE WHEN github_closed_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, github_closed_at, 'UTC') END::timestamptz, count(*)
 FROM github_issues
 WHERE NOT is_pull_request AND github_closed_at IS NOT NULL
-  AND ($2::bigint IS NULL OR repository_id = $2)
-  AND ($3::timestamptz IS NULL OR github_closed_at < $3)
+  AND ($3::bigint IS NULL OR repository_id = $3)
+  AND ($4::timestamptz IS NULL OR github_closed_at < $4)
 GROUP BY 2
 UNION ALL
-SELECT 'pull_requests_opened', date_trunc($1::text, github_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'pull_requests_opened', CASE WHEN github_created_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, github_created_at, 'UTC') END::timestamptz, count(*)
 FROM github_pull_requests
-WHERE ($2::bigint IS NULL OR repository_id = $2)
-  AND ($3::timestamptz IS NULL OR github_created_at < $3)
+WHERE ($3::bigint IS NULL OR repository_id = $3)
+  AND ($4::timestamptz IS NULL OR github_created_at < $4)
 GROUP BY 2
 UNION ALL
-SELECT 'pull_requests_merged', date_trunc($1::text, github_merged_at, 'UTC')::timestamptz, count(*)
+SELECT 'pull_requests_merged', CASE WHEN github_merged_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, github_merged_at, 'UTC') END::timestamptz, count(*)
 FROM github_pull_requests
 WHERE is_merged AND github_merged_at IS NOT NULL
-  AND ($2::bigint IS NULL OR repository_id = $2)
-  AND ($3::timestamptz IS NULL OR github_merged_at < $3)
+  AND ($3::bigint IS NULL OR repository_id = $3)
+  AND ($4::timestamptz IS NULL OR github_merged_at < $4)
 GROUP BY 2
 UNION ALL
-SELECT 'releases', date_trunc($1::text, github_created_at, 'UTC')::timestamptz, count(*)
+SELECT 'releases', CASE WHEN github_created_at < $1::timestamptz
+            THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'
+            ELSE date_trunc($2::text, github_created_at, 'UTC') END::timestamptz, count(*)
 FROM github_releases
-WHERE ($2::bigint IS NULL OR repository_id = $2)
-  AND ($3::timestamptz IS NULL OR github_created_at < $3)
+WHERE ($3::bigint IS NULL OR repository_id = $3)
+  AND ($4::timestamptz IS NULL OR github_created_at < $4)
 GROUP BY 2
 ORDER BY 1, 2
 `
 
 type DashboardActivityParams struct {
+	Since        *time.Time `json:"since"`
 	Interval     string     `json:"interval"`
 	RepositoryID *int64     `json:"repository_id"`
 	Until        *time.Time `json:"until"`
@@ -85,10 +96,17 @@ type DashboardActivityRow struct {
 	Value  int64     `json:"value"`
 }
 
-// Events per interval up to until, one series per event. There is no since
-// bound: the dashboard's cumulative graph needs the history before it.
+// Events per interval up to until, one series per event. Everything before since
+// falls in one bucket just before since's (platform.BuildGraphs): it
+// starts the cumulative graphs, and stays out of the per-interval ones even
+// when since is mid-interval.
 func (q *Queries) DashboardActivity(ctx context.Context, arg DashboardActivityParams) ([]DashboardActivityRow, error) {
-	rows, err := q.db.Query(ctx, dashboardActivity, arg.Interval, arg.RepositoryID, arg.Until)
+	rows, err := q.db.Query(ctx, dashboardActivity,
+		arg.Since,
+		arg.Interval,
+		arg.RepositoryID,
+		arg.Until,
+	)
 	if err != nil {
 		return nil, err
 	}

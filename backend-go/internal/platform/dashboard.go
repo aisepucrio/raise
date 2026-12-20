@@ -233,8 +233,12 @@ type SeriesSpec struct {
 // The buckets run from Since (or the earliest point) to Until (or the latest
 // point), without gaps. Points before the first bucket are dropped from
 // per-interval graphs and form the starting total of cumulative ones, so a
-// platform loads cumulative series without the Since bound. Points after the
-// last bucket are dropped.
+// platform loads cumulative series without the Since bound. The first bucket
+// starts at Since truncated to the interval, so a point between that and
+// Since would count as activity in the window: platforms give every point
+// before Since a start before the first bucket instead (their activity
+// queries bucket them just before Since's). Points after the last bucket are
+// dropped.
 func BuildGraphs(f GraphFilter, entity *DashboardEntity, points Points, specs ...GraphSpec) (DashboardGraphs, error) {
 	out := DashboardGraphs{Entity: entity, Interval: f.Interval, Buckets: []string{}, Graphs: []DashboardGraph{}}
 

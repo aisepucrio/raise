@@ -12,7 +12,6 @@ import (
 	"github.com/riverqueue/river"
 
 	"raise/internal/jobkit"
-	"raise/internal/platform/stackoverflow/sqlc"
 )
 
 const (
@@ -239,9 +238,5 @@ func (w *fetchUsersWorker) Work(ctx context.Context, job *river.Job[FetchUsersAr
 	if _, err := w.p.client.Get(ctx, "/users/{ids}", "/users/"+strings.Join(ids, ";"), q, &users); err != nil {
 		return err
 	}
-	rows := make([]sqlc.UpsertUserParams, len(users))
-	for i, u := range users {
-		rows[i] = userRow(u)
-	}
-	return execBatch(ctx, w.p.q.UpsertUser, rows)
+	return writeProfiles(ctx, w.p.q, users)
 }
