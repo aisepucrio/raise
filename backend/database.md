@@ -87,7 +87,7 @@ of day are `date` and end in `_date`.
 | `*_seconds`, `*_percent` | Units are part of the name: `time_spent_seconds`, `similarity_percent`. |
 | `raw_payload` | `jsonb` with the full API response for the record, so fields that aren't modelled as columns are never lost. |
 | `body` / `body_html` / `body_markdown` / `body_text` | Text content, with the format named when it matters. |
-| `state`, `status`, `change_type`, … | Lower-case text values, constrained with `CHECK` where the set is ours. Platform-defined values are stored as the platform returns them. |
+| `state`, `status`, `change_type`, … | Lower-case text values, constrained with `CHECK` where the set is ours. Platform-defined values are stored as the platform returns them, except GitHub's GraphQL enumerations (see [GitHub](#github)). |
 
 ### Write semantics for mined data
 
@@ -140,8 +140,15 @@ erDiagram
     jira_issues ||--o{ jira_issue_changes : has
     jira_issue_changes ||--o{ jira_issue_change_items : has
     jira_issues ||--o{ jira_issue_commits : "linked to"
+    jira_issues ||--o{ jira_worklogs : has
+    jira_issues ||--o{ jira_issue_links : "linked to"
+    jira_issues ||--o{ jira_issue_sprints : "in"
+    jira_sprints ||--o{ jira_issue_sprints : contains
+    jira_sites ||--o{ jira_users : "referenced by *_account_id"
+    stackoverflow_tags ||--o{ stackoverflow_questions : "tag_names"
     stackoverflow_questions ||--o{ stackoverflow_answers : has
     stackoverflow_questions ||--o{ stackoverflow_comments : "under"
+    stackoverflow_users ||--o{ stackoverflow_questions : "owner_stackoverflow_id"
 ```
 
 Mined data falls into two groups:

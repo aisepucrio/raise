@@ -45,7 +45,7 @@ in Vite, TypeScript, and Vitest.
 | `src/sources/github/` | GitHub's overview, collect, preview and repositories UI. |
 | `src/sources/jira/` | Jira's overview, collect, preview and projects UI. |
 | `src/sources/stackoverflow/` | Stack Overflow's overview, collect, preview and tags UI. |
-| `src/sources/shared/` | Shared screen helpers: selectors, Go dashboard adapters, collection feedback and describers (`CollectShared.ts`), the collect forms' role and missing-credential notices (`CollectNotices.tsx`), GitHub, Jira and Stack Overflow URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
+| `src/sources/shared/` | Shared screen helpers: selectors, dashboard adapters, collection feedback and describers (`CollectShared.ts`), the collect forms' role and missing-credential notices (`CollectNotices.tsx`), GitHub, Jira and Stack Overflow URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
 | `src/data/api/` | Axios transport (`apiClient.ts`) and the central endpoint catalogue (`endpoints.ts`). |
 | `src/data/query/` | Query client, cache keys, invalidation, and error-message extraction. |
 | `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira,stackoverflow}/` | API modules: types, services, and query/mutation hooks. They are keyed by backend platform (`git`, `github`, `jira`, `stackoverflow`), not frontend source. `repositories`, `jira` and `stackoverflow` hold the data-management endpoints. |
@@ -166,8 +166,8 @@ repositories or Jira sites).
 `getQueryErrorMessage` reads huma's problem details (`detail`, plus
 `errors[].location: message` on validation failures), then nested
 `error`/`message` fields, and falls back to a caller-supplied message. Screens
-use inline errors and/or shared toast helpers. Login and Register map 401 and
-409 to specific messages.
+use inline errors and/or shared toast helpers. Login maps a 401, and Users a
+409 (a taken username), to specific messages.
 
 ## 5. API contract
 
@@ -402,8 +402,7 @@ Every role can open a collection's log (`CollectionLogModal`), in any status.
 It lists the failed job attempts grouped by job kind, each marked "Given up"
 (`is_final`) or "Retried", with its attempt, time, error message and job
 arguments, and polls every five seconds while the collection runs. Rate-limit
-snoozes aren't failures and don't appear. Collections that finished before
-the log existed show no errors.
+snoozes aren't failures and don't appear.
 
 ## 6. Screen composition
 
@@ -490,8 +489,11 @@ aren't a part. A 409 means a collection of the tag is still running.
 one row with a compact **API docs** button and the theme toggle, an icon
 button showing the theme it switches to.
 
-**Register:** admin-only form (username, role, password of at least 12
-characters with confirmation, the API's minimum) and the user list.
+**Users:** admin only. The user list, with a form to add or edit a user
+(username, role, active or disabled, and a password of at least 12 characters
+with confirmation, the API's minimum; optional when editing) and a delete
+button with a confirmation. The admin's own row can't change role or status
+or be deleted.
 
 ## 7. Extending the current frontend
 

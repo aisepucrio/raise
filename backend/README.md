@@ -49,7 +49,7 @@ frontend. From the root:
 
 ```sh
 cp .env.example .env
-(cd backend && make keygen)  # prints e.g. 1:R9B24XWw…; paste it into ENCRYPTION_KEYS in .env
+(cd backend && make keygen)     # prints e.g. 1:R9B24XWw…; paste it into ENCRYPTION_KEYS in .env
                                 # also set ADMIN_PASSWORD (12+ characters) in .env
 docker compose up --build -d    # db, migrations, api on :8000, worker, frontend on :5173
 ```
@@ -598,8 +598,6 @@ Tags are listed by the `tags` [dataset](#previews-and-exports). Encode
 
 ### Reading mined data
 
-| Endpoint | Returns |
-|---|---|
 Lists of mined data (repositories, commits, refs, issues, pull requests,
 releases, …) are the [previews](#previews-and-exports) under
 `/api/{platform}/preview/{dataset}`. The endpoints below return one item

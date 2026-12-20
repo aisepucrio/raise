@@ -77,6 +77,8 @@ backend/
 │   │
 │   └── platform/
 │       ├── platform.go          contracts: Platform, Credentialed, Source, Lease(r), Deps
+│       ├── dashboard.go         Dashboarder and the shared dashboard format (§9.1)
+│       ├── dataset.go           DatasetProvider and the generic previews and exports (§9.2)
 │       ├── registry.go
 │       ├── git/                 base platform: repositories + local commit mining
 │       ├── github/              forge: implements git.Enricher (reference implementation)
@@ -169,6 +171,7 @@ type Dashboarder interface {             // has an overview dashboard (§9.1)
     Platform
     Dashboard(ctx, DashboardFilter) (Dashboard, error)
     DashboardGraphs(ctx, GraphFilter) (DashboardGraphs, error)
+    DashboardDateRange(ctx, DashboardFilter) (DashboardDateRange, error)
 }
 type DatasetProvider interface {         // tables to preview and export (§9.2)
     Platform
@@ -657,7 +660,7 @@ with what is nested in it. Everything runs in one transaction.
    "the work done so far".
 2. **All writes are upserts on natural keys.** Re-running a job converges to the
    same state. Commits are immutable, so they use `DO NOTHING`. Issues use
-   `DO UPDATE ... WHERE updated_at <= EXCLUDED.updated_at`.
+   `DO UPDATE ... WHERE github_updated_at <= EXCLUDED.github_updated_at`.
 3. **Use `jobkit.UniqueInFlight()`.** It deduplicates identical jobs while they
    are queued or running, but allows them again after completion. River's
    default would block re-runs until completed jobs are cleaned up.
@@ -857,7 +860,7 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira`, `stackoverflow` |
 | jira | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}/data/{key}`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}`, `DELETE /api/jira/sites/{site_id}` (§4.4) |
 | stackoverflow | `GET /api/stackoverflow/tags/{tag}/data`, `DELETE /api/stackoverflow/tags/{tag}/data/{key}`, `DELETE /api/stackoverflow/tags/{tag}` (§4.5) |
-| github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}` |
+| github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}`, `GET /api/github/users/{login}` |
 | health | `GET /healthz` |
 
 **Schema names.** huma names each OpenAPI schema after its Go type, and the
@@ -1029,7 +1032,7 @@ frontend:
 ```sh
 cp .env.example .env
 (cd backend && go run ./cmd/raisectl keygen)   # paste into ENCRYPTION_KEYS
-docker compose up --build             # db, migrate, api (:8000), worker, frontend (:5173)
+docker compose up --build                      # db, migrate, api (:8000), worker, frontend (:5173)
 # the api creates the first admin from ADMIN_USERNAME/ADMIN_PASSWORD in .env
 ```
 
