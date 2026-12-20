@@ -26,8 +26,7 @@ const meta = {
     wrapperSize: "large",
     docs: {
       description: {
-        component:
-          "Side section to display metric cards.",
+        component: "Side section to display metric cards.",
       },
     },
   },

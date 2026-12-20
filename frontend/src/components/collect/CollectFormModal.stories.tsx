@@ -47,7 +47,10 @@ const meta = {
     cancelText: {
       control: { type: "text" },
       description: "Cancel button text.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Cancel" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Cancel" },
+      },
     },
     children: {
       control: false,
@@ -68,8 +71,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Form modal with standard cancel and confirm actions.",
+        component: "Form modal with standard cancel and confirm actions.",
       },
     },
   },

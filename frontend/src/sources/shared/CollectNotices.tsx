@@ -47,7 +47,10 @@ export function MissingCredentialNotice({ text }: { text: string }) {
         {hasRole(currentUser?.role, "admin") ? (
           <>
             Add one under{" "}
-            <Link to={`/credentials${search}`} className="font-semibold underline">
+            <Link
+              to={`/credentials${search}`}
+              className="font-semibold underline"
+            >
               Credentials
             </Link>
             .

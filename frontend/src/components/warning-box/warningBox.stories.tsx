@@ -23,8 +23,7 @@ const meta = {
       description: "Semantic/visual variant of the box.",
       table: {
         type: {
-          summary:
-            "\"default\" | \"success\" | \"info\" | \"warning\" | \"error\"",
+          summary: '"default" | "success" | "info" | "warning" | "error"',
         },
         defaultValue: { summary: "warning" },
       },
@@ -32,8 +31,12 @@ const meta = {
     width: {
       control: { type: "inline-radio" },
       options: ["full", "auto"],
-      description: "Defines whether component takes full width or only content width.",
-      table: { type: { summary: "\"full\" | \"auto\"" }, defaultValue: { summary: "full" } },
+      description:
+        "Defines whether component takes full width or only content width.",
+      table: {
+        type: { summary: '"full" | "auto"' },
+        defaultValue: { summary: "full" },
+      },
     },
     className: {
       control: false,
@@ -45,8 +48,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Warning box with status variants and configurable width.",
+        component: "Warning box with status variants and configurable width.",
       },
     },
   },
@@ -78,7 +80,10 @@ export const Variants: Story = {
       <WarningBox text="Default message." variant="default" />
       <WarningBox text="Saved with success." variant="success" />
       <WarningBox text="Heads up: check your filters." variant="info" />
-      <WarningBox text="Dates are required before collecting." variant="warning" />
+      <WarningBox
+        text="Dates are required before collecting."
+        variant="warning"
+      />
       <WarningBox text="Failed to start collection." variant="error" />
     </div>
   ),

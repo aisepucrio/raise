@@ -82,7 +82,9 @@ export default function JiraCollectModal({
       return;
     }
     if (!isJiraProjectKey(value)) {
-      setError("Type a project key (e.g. PROJ) or paste a Jira URL of the project.");
+      setError(
+        "Type a project key (e.g. PROJ) or paste a Jira URL of the project.",
+      );
       return;
     }
     add(value);

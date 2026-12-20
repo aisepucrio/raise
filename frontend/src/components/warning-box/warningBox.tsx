@@ -9,11 +9,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export type WarningBoxVariant =
-  | "default"
-  | "success"
-  | "info"
-  | "warning"
-  | "error";
+  "default" | "success" | "info" | "warning" | "error";
 export type WarningBoxWidth = "full" | "auto";
 
 export type WarningBoxProps = {

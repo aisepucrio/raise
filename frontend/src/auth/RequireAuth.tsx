@@ -19,7 +19,9 @@ function useReturnPath() {
 }
 
 export function loginPath(next: string) {
-  return next && next !== "/" ? `/login?next=${encodeURIComponent(next)}` : "/login";
+  return next && next !== "/"
+    ? `/login?next=${encodeURIComponent(next)}`
+    : "/login";
 }
 
 // Guards the app's routes: renders them only with a session, and sends the

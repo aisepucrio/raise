@@ -73,29 +73,31 @@ export function buildDashboardCardItems(
   isLoading: boolean,
   locale = "en-US",
 ) {
-  return picks.map(({ dashboard, key, title, isLoading: pickLoading, isError }) => {
-    const card = dashboard?.cards.find((c) => c.key === key);
-    const value = card?.value;
-    const loading = pickLoading ?? isLoading;
-    let number: string;
-    if (card?.type === "timestamp" && typeof value === "string") {
-      number = new Date(value).toLocaleDateString(locale);
-    } else if (typeof value === "number") {
-      number = new Intl.NumberFormat(locale).format(value);
-    } else if (typeof value === "string") {
-      number = value;
-    } else if (isError && !dashboard) {
-      number = "Error";
-    } else if (loading && !dashboard) {
-      number = "...";
-    } else {
-      number = "-";
-    }
-    return {
-      title: card?.label ?? title ?? formatFallbackCardLabel(key),
-      number,
-    };
-  });
+  return picks.map(
+    ({ dashboard, key, title, isLoading: pickLoading, isError }) => {
+      const card = dashboard?.cards.find((c) => c.key === key);
+      const value = card?.value;
+      const loading = pickLoading ?? isLoading;
+      let number: string;
+      if (card?.type === "timestamp" && typeof value === "string") {
+        number = new Date(value).toLocaleDateString(locale);
+      } else if (typeof value === "number") {
+        number = new Intl.NumberFormat(locale).format(value);
+      } else if (typeof value === "string") {
+        number = value;
+      } else if (isError && !dashboard) {
+        number = "Error";
+      } else if (loading && !dashboard) {
+        number = "...";
+      } else {
+        number = "-";
+      }
+      return {
+        title: card?.label ?? title ?? formatFallbackCardLabel(key),
+        number,
+      };
+    },
+  );
 }
 
 // A graph picked by key from one platform's graphs, optionally narrowed to

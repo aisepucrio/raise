@@ -130,7 +130,9 @@ export default function UsersPage() {
                       <span
                         className="font-semibold"
                         style={{
-                          color: user.is_disabled ? "var(--color-slate)" : "var(--color-teal)",
+                          color: user.is_disabled
+                            ? "var(--color-slate)"
+                            : "var(--color-teal)",
                         }}
                       >
                         {user.is_disabled ? "Disabled" : "Active"}
@@ -154,7 +156,11 @@ export default function UsersPage() {
                           className="w-9 min-h-8.5 px-0 py-0"
                           icon={<Trash2 />}
                           aria-label={`Delete user ${user.username}`}
-                          title={isSelf ? "You can't delete your own account" : "Delete"}
+                          title={
+                            isSelf
+                              ? "You can't delete your own account"
+                              : "Delete"
+                          }
                           disabled={isSelf || deleteMutation.isPending}
                           onClick={() => void handleDelete(user)}
                         />
@@ -221,7 +227,8 @@ function UserFormModal({ user, isSelf, onClose }: UserFormModalProps) {
     const body: UpdateUserBody = {};
     if (username.trim() !== existing.username) body.username = username.trim();
     if (!isSelf && role !== existing.role) body.role = role;
-    if (!isSelf && isDisabled !== existing.is_disabled) body.is_disabled = isDisabled;
+    if (!isSelf && isDisabled !== existing.is_disabled)
+      body.is_disabled = isDisabled;
     if (password) body.password = password;
     return body;
   }
@@ -296,7 +303,9 @@ function UserFormModal({ user, isSelf, onClose }: UserFormModalProps) {
           label="Role"
           value={role}
           onChange={(event) => setRole(event.target.value as UserRole)}
-          hint={isSelf ? "You can't change your own role." : ROLE_DESCRIPTIONS[role]}
+          hint={
+            isSelf ? "You can't change your own role." : ROLE_DESCRIPTIONS[role]
+          }
           disabled={isSelf}
         >
           {userRoles.map((option) => (
@@ -310,7 +319,9 @@ function UserFormModal({ user, isSelf, onClose }: UserFormModalProps) {
             id="user-status"
             label="Status"
             value={isDisabled ? "disabled" : "active"}
-            onChange={(event) => setIsDisabled(event.target.value === "disabled")}
+            onChange={(event) =>
+              setIsDisabled(event.target.value === "disabled")
+            }
             hint={
               isSelf
                 ? "You can't disable your own account."
@@ -359,7 +370,12 @@ function UserFormModal({ user, isSelf, onClose }: UserFormModalProps) {
         ) : null}
 
         <div className="flex justify-end gap-2">
-          <Button fullWidth={false} variant="selectable" text="Cancel" onClick={onClose} />
+          <Button
+            fullWidth={false}
+            variant="selectable"
+            text="Cancel"
+            onClick={onClose}
+          />
           <Button
             type="submit"
             fullWidth={false}

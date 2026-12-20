@@ -40,12 +40,7 @@ export type StartCollectionBody = {
 // GitHub resources a git collection can enrich its repositories with
 // (backend README, Mining a repository).
 export type GithubResource =
-  | "metadata"
-  | "issues"
-  | "pull_requests"
-  | "commits"
-  | "releases"
-  | "users";
+  "metadata" | "issues" | "pull_requests" | "commits" | "releases" | "users";
 
 // Parameters of a `git` collection. GitHub data is an enrichment of the
 // repository, so GitHub collections are git collections with `enrich.github`.

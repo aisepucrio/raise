@@ -65,13 +65,19 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["top", "left"],
       description: "Label position relative to field.",
-      table: { type: { summary: "\"top\" | \"left\"" }, defaultValue: { summary: "top" } },
+      table: {
+        type: { summary: '"top" | "left"' },
+        defaultValue: { summary: "top" },
+      },
     },
     variant: {
       control: { type: "inline-radio" },
       options: ["outlined", "filled"],
       description: "Visual variant of date field.",
-      table: { type: { summary: "\"outlined\" | \"filled\"" }, defaultValue: { summary: "outlined" } },
+      table: {
+        type: { summary: '"outlined" | "filled"' },
+        defaultValue: { summary: "outlined" },
+      },
     },
     onChange: {
       action: "changed",

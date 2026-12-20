@@ -11,8 +11,7 @@ import type {
 
 export const authService = {
   // Starts a session; the API sets the HTTP-only session cookie.
-  login: (body: LoginBody) =>
-    api.post<User, User>(endpoints.login(), body),
+  login: (body: LoginBody) => api.post<User, User>(endpoints.login(), body),
 
   logout: () => api.post(endpoints.logout()),
 

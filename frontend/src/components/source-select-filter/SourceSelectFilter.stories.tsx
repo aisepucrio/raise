@@ -67,7 +67,10 @@ const meta = {
     isOptionsPending: {
       control: { type: "boolean" },
       description: "Indicates options loading state.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     wrapperClassName: {
       control: false,
@@ -84,8 +87,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Select to choose a source inside a filters row.",
+        component: "Select to choose a source inside a filters row.",
       },
     },
   },

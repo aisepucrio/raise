@@ -105,7 +105,10 @@ const meta = {
     startLabel: {
       control: { type: "text" },
       description: "Start field label.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Start" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Start" },
+      },
     },
     endLabel: {
       control: { type: "text" },
@@ -121,7 +124,10 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["full", "compact"],
       description: "Defines width/layout of the field pair.",
-      table: { type: { summary: "\"full\" | \"compact\"" }, defaultValue: { summary: "full" } },
+      table: {
+        type: { summary: '"full" | "compact"' },
+        defaultValue: { summary: "full" },
+      },
     },
     className: {
       control: false,
@@ -131,7 +137,10 @@ const meta = {
     disabled: {
       control: { type: "boolean" },
       description: "Disables both date fields.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     dateRange: {
       control: false,
@@ -203,7 +212,8 @@ export const WithDynamicDateRange: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Demonstrates dynamic date-limit updates according to selected source.",
+        story:
+          "Demonstrates dynamic date-limit updates according to selected source.",
       },
     },
   },

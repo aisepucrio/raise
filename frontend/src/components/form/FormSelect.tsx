@@ -3,9 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, SelectHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
-import FormFieldBase, {
-  type FormFieldLabelPosition,
-} from "./FormFieldBase";
+import FormFieldBase, { type FormFieldLabelPosition } from "./FormFieldBase";
 import {
   getFormControlClassName,
   type FormControlVariant,

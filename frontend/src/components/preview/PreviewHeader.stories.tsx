@@ -22,14 +22,7 @@ function InteractiveDemo({
       <PreviewHeader
         idPrefix="storybook-preview-header"
         onSearchChange={setSearchTerm}
-        columns={[
-          "id",
-          "title",
-          "author",
-          "status",
-          "notes",
-          "created_at",
-        ]}
+        columns={["id", "title", "author", "status", "notes", "created_at"]}
         hiddenColumns={hiddenColumns}
         onHiddenColumnsChange={(nextHiddenColumns) => {
           setHiddenColumns((currentHiddenColumns) =>
@@ -74,8 +67,8 @@ function InteractiveDemo({
 
       <div className="rounded-md border border-(--color-secondary-subtle) px-3 py-2 text-sm text-(--color-secondary-muted)">
         source={selectedSourceId || "(all)"} | start={startDate || "(empty)"} |
-        end={endDate || "(empty)"} | search={searchTerm || "(empty)"} |
-        exports={exportCount}
+        end={endDate || "(empty)"} | search={searchTerm || "(empty)"} | exports=
+        {exportCount}
       </div>
     </div>
   );
@@ -162,7 +155,8 @@ export const WithFilters: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Complete header with extra filters, search, columns, and export.",
+        story:
+          "Complete header with extra filters, search, columns, and export.",
       },
     },
   },
@@ -173,7 +167,8 @@ export const OnlyFixedActions: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Minimal version with only fixed actions: search, columns, and export.",
+        story:
+          "Minimal version with only fixed actions: search, columns, and export.",
       },
     },
   },

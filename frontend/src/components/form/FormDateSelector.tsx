@@ -1,9 +1,7 @@
 import type { ChangeEvent, InputHTMLAttributes } from "react";
 import { Calendar } from "lucide-react";
 import { cn } from "@/lib/utils";
-import FormFieldBase, {
-  type FormFieldLabelPosition,
-} from "./FormFieldBase";
+import FormFieldBase, { type FormFieldLabelPosition } from "./FormFieldBase";
 import {
   getFormControlClassName,
   type FormControlVariant,

@@ -12,8 +12,7 @@ export type ColumnVisibilityFilterProps = {
   // Controlled callback to update hidden columns.
   onHiddenColumnsChange: (
     nextHiddenColumns:
-      | string[]
-      | ((currentHiddenColumns: string[]) => string[]),
+      string[] | ((currentHiddenColumns: string[]) => string[]),
   ) => void;
   className?: string;
   buttonClassName?: string;

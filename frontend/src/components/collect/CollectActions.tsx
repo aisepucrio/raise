@@ -24,7 +24,9 @@ export function CollectActions({
         text={isCollectPending ? collectPendingButtonText : collectButtonText}
         onClick={onCollect}
         disabled={isCollectDisabled}
-        icon={isCollectPending ? <Loader2 className="animate-spin" /> : undefined}
+        icon={
+          isCollectPending ? <Loader2 className="animate-spin" /> : undefined
+        }
         className="min-w-40 px-4"
       />
     </div>

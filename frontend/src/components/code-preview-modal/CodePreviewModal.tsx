@@ -106,7 +106,11 @@ export function CodePreviewModal({
               }
             }}
           >
-            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copied ? (
+              <Check className="size-4" />
+            ) : (
+              <Copy className="size-4" />
+            )}
           </button>
 
           <button

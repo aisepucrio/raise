@@ -88,19 +88,23 @@ export default function JiraProjects() {
   const allGroups = useMemo(() => {
     const term = filter.trim().toLowerCase();
     const projects = projectsQuery.data ?? [];
-    return (sitesQuery.data ?? [])
-      .map((site) => {
-        const own = projects.filter((p) => p.site_id === site.id);
-        const siteMatches = !term || hostOf(site).includes(term);
-        const shown = siteMatches
-          ? own
-          : own.filter(
-              (p) =>
-                p.key.toLowerCase().includes(term) ||
-                p.name.toLowerCase().includes(term),
-            );
-        return { site, projects: own, shown, visible: siteMatches || shown.length > 0 };
-      });
+    return (sitesQuery.data ?? []).map((site) => {
+      const own = projects.filter((p) => p.site_id === site.id);
+      const siteMatches = !term || hostOf(site).includes(term);
+      const shown = siteMatches
+        ? own
+        : own.filter(
+            (p) =>
+              p.key.toLowerCase().includes(term) ||
+              p.name.toLowerCase().includes(term),
+          );
+      return {
+        site,
+        projects: own,
+        shown,
+        visible: siteMatches || shown.length > 0,
+      };
+    });
   }, [sitesQuery.data, projectsQuery.data, filter]);
 
   const groups = allGroups.filter((group) => group.visible);
@@ -108,14 +112,14 @@ export default function JiraProjects() {
   // Both lists are needed: without the projects, every site would look
   // empty. A failed refresh keeps the last lists on screen, but deleting a
   // site needs current site and project lists, since it deletes all of them.
-  const hasLists = sitesQuery.data !== undefined && projectsQuery.data !== undefined;
-  const isPending = !hasLists && (sitesQuery.isPending || projectsQuery.isPending);
+  const hasLists =
+    sitesQuery.data !== undefined && projectsQuery.data !== undefined;
+  const isPending =
+    !hasLists && (sitesQuery.isPending || projectsQuery.isPending);
   const loadError = sitesQuery.error ?? projectsQuery.error;
   const isRefreshingLists = sitesQuery.isFetching || projectsQuery.isFetching;
   const canDeleteSites =
-    sitesQuery.isSuccess &&
-    projectsQuery.isSuccess &&
-    !isRefreshingLists;
+    sitesQuery.isSuccess && projectsQuery.isSuccess && !isRefreshingLists;
   const siteGroup = allGroups.find((g) => g.site.id === siteToDelete?.id);
 
   function retry() {
@@ -150,8 +154,13 @@ export default function JiraProjects() {
             <InlineErrorAlert
               message={
                 <>
-                  {getQueryErrorMessage(loadError, "Failed to load Jira projects.")}
-                  {hasLists ? " Showing the last loaded list; sites can't be deleted until it reloads." : ""}
+                  {getQueryErrorMessage(
+                    loadError,
+                    "Failed to load Jira projects.",
+                  )}
+                  {hasLists
+                    ? " Showing the last loaded list; sites can't be deleted until it reloads."
+                    : ""}
                 </>
               }
               onRetry={retry}
@@ -187,7 +196,10 @@ export default function JiraProjects() {
                 ) : null}
                 {!hasLists && !isPending ? (
                   <TableRow>
-                    <TableCell colSpan={2} className="py-6 text-center text-(--color-secondary-muted)">
+                    <TableCell
+                      colSpan={2}
+                      className="py-6 text-center text-(--color-secondary-muted)"
+                    >
                       The list couldn't be loaded.
                     </TableCell>
                   </TableRow>
@@ -269,7 +281,9 @@ function SiteRows({
         <TableCell colSpan={2}>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <span className="font-semibold wrap-break-word">{hostOf(site)}</span>
+              <span className="font-semibold wrap-break-word">
+                {hostOf(site)}
+              </span>
               <span className="block text-xs text-(--color-secondary-muted)">
                 {projectCount === 1 ? "1 project" : `${projectCount} projects`}
               </span>
@@ -292,18 +306,24 @@ function SiteRows({
       </TableRow>
       {projectCount === 0 ? (
         <TableRow>
-          <TableCell colSpan={2} className="pl-6 text-xs text-(--color-secondary-muted)">
+          <TableCell
+            colSpan={2}
+            className="pl-6 text-xs text-(--color-secondary-muted)"
+          >
             No project collected on this site.
           </TableCell>
         </TableRow>
       ) : null}
       {projects.map((project) => {
-        const isSelected = `${project.site_id}:${project.jira_id}` === selectedId;
+        const isSelected =
+          `${project.site_id}:${project.jira_id}` === selectedId;
         return (
           <TableRow
             key={project.jira_id}
             aria-selected={isSelected}
-            className={isSelected ? "bg-(--color-secondary-subtle)" : "cursor-pointer"}
+            className={
+              isSelected ? "bg-(--color-secondary-subtle)" : "cursor-pointer"
+            }
             onClick={() => onSelect(project)}
           >
             <TableCell className="max-w-72 pl-6 whitespace-normal wrap-break-word">
@@ -455,7 +475,9 @@ function ProjectDetail({
           text="Delete project"
           icon={<Trash2 />}
           title={destructiveBlockedReason ?? "Delete project"}
-          disabled={removeMutation.isPending || Boolean(destructiveBlockedReason)}
+          disabled={
+            removeMutation.isPending || Boolean(destructiveBlockedReason)
+          }
           onClick={() => setIsDeleteOpen(true)}
         />
       </div>
@@ -469,9 +491,9 @@ function ProjectDetail({
         onRemove={(part) => void handleRemove(part)}
       />
       <p className="text-xs text-(--color-secondary-muted)">
-        Jira users belong to the site, not to one project, so they aren't
-        listed here; deleting the site removes them. Data can't be removed
-        while a collection on the site is running.
+        Jira users belong to the site, not to one project, so they aren't listed
+        here; deleting the site removes them. Data can't be removed while a
+        collection on the site is running.
       </p>
 
       <DeleteProjectModal
@@ -508,8 +530,13 @@ function DeleteProjectModal({
   }
 
   async function handleConfirm() {
-    await deleteMutation.mutateAsync({ siteId: project.site_id, jiraId: project.jira_id });
-    toast.success(undefined, { description: `Deleted ${project.key} and its data.` });
+    await deleteMutation.mutateAsync({
+      siteId: project.site_id,
+      jiraId: project.jira_id,
+    });
+    toast.success(undefined, {
+      description: `Deleted ${project.key} and its data.`,
+    });
     close();
     onDeleted();
   }
@@ -526,7 +553,9 @@ function DeleteProjectModal({
                 (p) =>
                   `${platformLabel(p.platform)} ${p.label} (${formatCount(p.item_count)})`,
               )
-              .join(", ")}. Links and sprints that issues of other projects also have are kept for them, and users stay with the site. It can't be undone.`
+              .join(
+                ", ",
+              )}. Links and sprints that issues of other projects also have are kept for them, and users stay with the site. It can't be undone.`
           : `Nothing but the project's details was collected for ${project.key} (${hostOf(project)}). Deleting it removes them. It can't be undone.`
       }
       blockedReason={blockedReason}
@@ -536,7 +565,10 @@ function DeleteProjectModal({
       isPending={deleteMutation.isPending}
       error={
         deleteMutation.isError
-          ? getQueryErrorMessage(deleteMutation.error, "Couldn't delete the project.")
+          ? getQueryErrorMessage(
+              deleteMutation.error,
+              "Couldn't delete the project.",
+            )
           : null
       }
       onConfirm={handleConfirm}
@@ -576,14 +608,13 @@ function DeleteSiteModal({
     onDeleted();
   }
 
-  const users =
-    usersQuery.isError
-      ? "all of its users (user count unavailable)"
-      : usersQuery.isFetching || usersQuery.data === undefined
-        ? "all of its users (loading count…)"
-        : usersQuery.data === 1
-          ? "1 user"
-          : `${formatCount(usersQuery.data)} users`;
+  const users = usersQuery.isError
+    ? "all of its users (user count unavailable)"
+    : usersQuery.isFetching || usersQuery.data === undefined
+      ? "all of its users (loading count…)"
+      : usersQuery.data === 1
+        ? "1 user"
+        : `${formatCount(usersQuery.data)} users`;
   const projectList =
     projects.length === 0
       ? "no projects"
@@ -604,7 +635,10 @@ function DeleteSiteModal({
       isPending={deleteMutation.isPending}
       error={
         deleteMutation.isError
-          ? getQueryErrorMessage(deleteMutation.error, "Couldn't delete the site.")
+          ? getQueryErrorMessage(
+              deleteMutation.error,
+              "Couldn't delete the site.",
+            )
           : null
       }
       onConfirm={handleConfirm}

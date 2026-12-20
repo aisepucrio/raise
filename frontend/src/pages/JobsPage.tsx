@@ -43,11 +43,16 @@ import CollectionLogModal from "./CollectionLogModal";
 // describes show their raw parameters.
 function CollectionTargets({ collection }: { collection: Collection }) {
   const Targets = collectionDescribers[collection.platform]?.Targets;
-  return Targets ? <Targets collection={collection} /> : <>{JSON.stringify(collection.parameters)}</>;
+  return Targets ? (
+    <Targets collection={collection} />
+  ) : (
+    <>{JSON.stringify(collection.parameters)}</>
+  );
 }
 
 function describeCollectionScope(collection: Collection) {
-  const scope = collectionDescribers[collection.platform]?.describeScope(collection);
+  const scope =
+    collectionDescribers[collection.platform]?.describeScope(collection);
   return `#${collection.id} ${platformLabel(collection.platform)} · ${scope || "no data selected"}`;
 }
 

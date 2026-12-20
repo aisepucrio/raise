@@ -51,7 +51,9 @@ export default function StackOverflowCollectModal({
   function add(newTags: string[]) {
     const fresh = newTags.filter((tag) => !tags.includes(tag));
     if (fresh.length === 0) {
-      setError(newTags.length === 1 ? "Tag already added." : "Tags already added.");
+      setError(
+        newTags.length === 1 ? "Tag already added." : "Tags already added.",
+      );
       return;
     }
     onAddTags(fresh);

@@ -15,7 +15,10 @@ const meta = {
     locale: {
       control: { type: "text" },
       description: "Locale used in the formatting of the date.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "en-US" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "en-US" },
+      },
     },
   },
   args: {

@@ -18,8 +18,7 @@ export type PreviewHeaderProps = {
   hiddenColumns: string[];
   onHiddenColumnsChange: (
     nextHiddenColumns:
-      | string[]
-      | ((currentHiddenColumns: string[]) => string[]),
+      string[] | ((currentHiddenColumns: string[]) => string[]),
   ) => void;
   onExport: () => void;
   isExportPending: boolean;

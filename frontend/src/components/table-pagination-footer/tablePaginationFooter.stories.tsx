@@ -18,8 +18,8 @@ function InteractiveDemo({
   return (
     <div className="space-y-3">
       <div className="rounded-md border border-(--color-secondary-subtle) px-3 py-2 text-sm text-(--color-secondary-muted)">
-        Demo context: total items = {totalItems}, page = {currentPage}, rows/page ={" "}
-        {rowsPerPage}
+        Demo context: total items = {totalItems}, page = {currentPage},
+        rows/page = {rowsPerPage}
       </div>
 
       <TablePaginationFooter
@@ -71,7 +71,10 @@ const meta = {
     itemsLabel: {
       control: { type: "text" },
       description: "Unit label used in summary text (e.g., rows, jobs).",
-      table: { type: { summary: "string" }, defaultValue: { summary: "items" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "items" },
+      },
     },
     rowsPerPageLabel: {
       control: { type: "text" },
@@ -123,7 +126,8 @@ export const Default: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Demonstrates interactive pagination with total items and rows-per-page switching.",
+        story:
+          "Demonstrates interactive pagination with total items and rows-per-page switching.",
       },
     },
   },

@@ -11,8 +11,10 @@ export default function PreviewPage() {
   const [searchParams] = useSearchParams();
   const source = resolveSourceId(searchParams.get("source"));
   const section = resolveSectionId(source, searchParams.get("section"));
-  const previewModules = sourceSectionPreviewUiModules[source] as
-    Record<string, ComponentType>;
+  const previewModules = sourceSectionPreviewUiModules[source] as Record<
+    string,
+    ComponentType
+  >;
   const PreviewModule = previewModules[section];
 
   return (

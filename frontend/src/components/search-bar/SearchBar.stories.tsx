@@ -41,12 +41,18 @@ const meta = {
     label: {
       control: { type: "text" },
       description: "Label of the search field.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Search" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Search" },
+      },
     },
     placeholder: {
       control: { type: "text" },
       description: "Search input placeholder.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Type..." } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Type..." },
+      },
     },
     debounceMs: {
       control: { type: "number" },
@@ -56,12 +62,18 @@ const meta = {
     disabled: {
       control: { type: "boolean" },
       description: "disables interaction with the search.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     expandable: {
       control: { type: "boolean" },
       description: "Enables horizontal expansion while focusing/typing.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
   },
   parameters: {

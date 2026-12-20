@@ -102,7 +102,10 @@ const meta = {
     isSourceListPending: {
       control: { type: "boolean" },
       description: "Indicates loading state of source list.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     dateRange: {
       control: false,
@@ -126,8 +129,7 @@ const meta = {
     wrapperSize: "large",
     docs: {
       description: {
-        component:
-          "Filters block with source selection and date range.",
+        component: "Filters block with source selection and date range.",
       },
     },
   },

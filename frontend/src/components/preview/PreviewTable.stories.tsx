@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { toPreviewString, type PreviewRow } from "@/sources/shared/PreviewShared";
+import {
+  toPreviewString,
+  type PreviewRow,
+} from "@/sources/shared/PreviewShared";
 import { PreviewTable, type PreviewSortState } from "./PreviewTable";
 
 const SAMPLE_ROWS: PreviewRow[] = [
@@ -57,7 +60,9 @@ function InteractiveDemo() {
               };
             });
           }}
-          onOpenCellPreview={(value) => setLastPreviewValue(toPreviewString(value))}
+          onOpenCellPreview={(value) =>
+            setLastPreviewValue(toPreviewString(value))
+          }
           isTablePending={false}
           emptyStateMessage="No rows found."
           currentPage={currentPage}
@@ -102,7 +107,11 @@ const meta = {
     sortState: {
       control: false,
       description: "Current sorting state (`field` + `direction`) or `null`.",
-      table: { type: { summary: "{ field: string; direction: 'asc' | 'desc' } | null" } },
+      table: {
+        type: {
+          summary: "{ field: string; direction: 'asc' | 'desc' } | null",
+        },
+      },
     },
     onSort: {
       control: false,
@@ -112,7 +121,11 @@ const meta = {
     onOpenCellPreview: {
       control: false,
       description: "Callback called to open the preview of the cell.",
-      table: { type: { summary: "(value: string | number | boolean | object | null) => void" } },
+      table: {
+        type: {
+          summary: "(value: string | number | boolean | object | null) => void",
+        },
+      },
     },
     isTablePending: {
       control: { type: "boolean" },
@@ -184,7 +197,8 @@ export const Default: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Complete flow with sorting, pagination, and per-cell preview opening.",
+        story:
+          "Complete flow with sorting, pagination, and per-cell preview opening.",
       },
     },
   },

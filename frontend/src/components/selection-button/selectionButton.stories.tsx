@@ -21,7 +21,10 @@ const meta = {
     defaultPressed: {
       control: { type: "boolean" },
       description: "Initial state for uncontrolled usage.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     onPressedChange: {
       action: "pressedChange",
@@ -32,17 +35,26 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["default", "sm"],
       description: "Visual button size.",
-      table: { type: { summary: "\"default\" | \"sm\"" }, defaultValue: { summary: "default" } },
+      table: {
+        type: { summary: '"default" | "sm"' },
+        defaultValue: { summary: "default" },
+      },
     },
     disabled: {
       control: { type: "boolean" },
       description: "disables interaction.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     fullWidth: {
       control: { type: "boolean" },
       description: "occupies entire width of the container when enabled.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "true" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "true" },
+      },
     },
     className: {
       control: false,
@@ -59,8 +71,7 @@ const meta = {
     wrapperSize: "small",
     docs: {
       description: {
-        component:
-          "Toggle-style selection button for form options.",
+        component: "Toggle-style selection button for form options.",
       },
     },
   },

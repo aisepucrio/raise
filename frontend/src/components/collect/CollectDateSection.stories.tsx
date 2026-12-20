@@ -59,12 +59,18 @@ const meta = {
     startLabel: {
       control: { type: "text" },
       description: "Label of the start-date field.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Start" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Start" },
+      },
     },
     endLabel: {
       control: { type: "text" },
       description: "Label of the end-date field.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Finish" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Finish" },
+      },
     },
   },
   args: {

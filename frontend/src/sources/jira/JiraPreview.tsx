@@ -37,7 +37,8 @@ const sections: Record<SectionPreviewIdBySource["jira"], JiraPreviewSection> = {
 const projectFilter: DatasetEntityFilter = {
   label: "Project",
   allOptionLabel: "All projects",
-  appliesTo: (columns) => columns.has("project_jira_id") && columns.has("site_id"),
+  appliesTo: (columns) =>
+    columns.has("project_jira_id") && columns.has("site_id"),
   toColumns: (id) => {
     const [siteId, ...rest] = id.split(":");
     return { site_id: siteId, project_jira_id: rest.join(":") };
@@ -69,5 +70,8 @@ function sectionComponent(
 }
 
 export const jiraPreviewModules = Object.fromEntries(
-  Object.entries(sections).map(([id, section]) => [id, sectionComponent(id, section)]),
+  Object.entries(sections).map(([id, section]) => [
+    id,
+    sectionComponent(id, section),
+  ]),
 ) as Record<SectionPreviewIdBySource["jira"], ComponentType>;

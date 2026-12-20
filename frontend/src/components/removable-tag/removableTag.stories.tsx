@@ -27,8 +27,7 @@ const meta = {
     wrapperSize: "small",
     docs: {
       description: {
-        component:
-          "Tag with removal action for lists of selected items.",
+        component: "Tag with removal action for lists of selected items.",
       },
     },
   },

@@ -8,7 +8,10 @@ import {
 import { Button } from "@/components/button";
 import { cn } from "@/lib/utils";
 
-export function Pagination({ className, ...props }: React.ComponentProps<"nav">) {
+export function Pagination({
+  className,
+  ...props
+}: React.ComponentProps<"nav">) {
   return (
     <nav
       role="navigation"
@@ -49,10 +52,7 @@ type PaginationLinkProps = {
   "aria-label"?: string;
 } & PaginationButtonActionProps;
 
-export function PaginationLink({
-  isActive,
-  ...props
-}: PaginationLinkProps) {
+export function PaginationLink({ isActive, ...props }: PaginationLinkProps) {
   return (
     <Button
       aria-current={isActive ? "page" : undefined}
@@ -65,9 +65,7 @@ export function PaginationLink({
   );
 }
 
-export function PaginationPrevious({
-  ...props
-}: PaginationButtonActionProps) {
+export function PaginationPrevious({ ...props }: PaginationButtonActionProps) {
   return (
     <Button
       aria-label="Go to previous page"
@@ -81,9 +79,7 @@ export function PaginationPrevious({
   );
 }
 
-export function PaginationNext({
-  ...props
-}: PaginationButtonActionProps) {
+export function PaginationNext({ ...props }: PaginationButtonActionProps) {
   return (
     <Button
       aria-label="Go to next page"
@@ -107,7 +103,7 @@ export function PaginationEllipsis({
       data-slot="pagination-ellipsis"
       className={cn(
         "flex size-9 items-center justify-center text-(--color-secondary-muted)",
-        className
+        className,
       )}
       {...props}
     >

@@ -84,14 +84,19 @@ const meta = {
     title: {
       control: { type: "text" },
       description: "title shown in the menu of columns.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Visible columns" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Visible columns" },
+      },
     },
     description: {
       control: { type: "text" },
       description: "Auxiliary text shown in the columns menu.",
       table: {
         type: { summary: "string" },
-        defaultValue: { summary: "Select which columns should appear in the table." },
+        defaultValue: {
+          summary: "Select which columns should appear in the table.",
+        },
       },
     },
   },
@@ -99,8 +104,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Menu to show or hide table columns.",
+        component: "Menu to show or hide table columns.",
       },
     },
   },

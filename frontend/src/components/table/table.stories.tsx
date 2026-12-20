@@ -22,9 +22,24 @@ type InvoiceRow = {
 };
 
 const rows: InvoiceRow[] = [
-  { id: "INV-001", customer: "Acme LTDA", status: "Paid", value: "R$ 1.250,00" },
-  { id: "INV-002", customer: "Orbit Tech", status: "Pending", value: "R$ 890,00" },
-  { id: "INV-003", customer: "Nova Data", status: "Overdue", value: "R$ 2.430,00" },
+  {
+    id: "INV-001",
+    customer: "Acme LTDA",
+    status: "Paid",
+    value: "R$ 1.250,00",
+  },
+  {
+    id: "INV-002",
+    customer: "Orbit Tech",
+    status: "Pending",
+    value: "R$ 890,00",
+  },
+  {
+    id: "INV-003",
+    customer: "Nova Data",
+    status: "Overdue",
+    value: "R$ 2.430,00",
+  },
 ];
 
 function DemoTable({
@@ -71,7 +86,9 @@ function DemoTable({
         <TableFooter>
           <TableRow>
             <TableCell colSpan={3}>Total</TableCell>
-            <TableCell className="text-right font-semibold">R$ 4.570,00</TableCell>
+            <TableCell className="text-right font-semibold">
+              R$ 4.570,00
+            </TableCell>
           </TableRow>
         </TableFooter>
       ) : null}
@@ -134,7 +151,10 @@ const meta = {
     withContainer: {
       control: { type: "boolean" },
       description: "Defines if table is wrapped in an overflow-x container.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "true" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "true" },
+      },
     },
     containerClassName: {
       control: false,

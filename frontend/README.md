@@ -77,13 +77,16 @@ Run these from `frontend/`:
 | `npm run test:watch` | Run Vitest in watch mode. |
 | `npm run typecheck` | Type-check the application and stories with `tsc --noEmit`. |
 | `npm run lint` | Run ESLint (with typescript-eslint and the React hooks rules) over JS and TS. |
+| `npm run format` | Format the code with Prettier (default options; Markdown is left as written). |
+| `npm run format:check` | Report files that Prettier would change. |
 | `npm run storybook` | Start the component catalogue on port 6006. |
 | `npm run build-storybook` | Build the static catalogue into `storybook-static/`. |
 
-For frontend changes, run `npm run typecheck`, `npm run lint`, `npm test` and
-`npm run build`. CI (the `frontend` job in
-[`.github/workflows/tests.yml`](../.github/workflows/tests.yml)) runs these and
-`npm run build-storybook`, and fails on any type error or lint error. For
+For frontend changes, run `npm run format`, `npm run typecheck`,
+`npm run lint`, `npm test` and `npm run build`. CI (the `frontend` job in
+[`.github/workflows/tests.yml`](../.github/workflows/tests.yml)) runs these
+(checking formatting instead of rewriting it) and `npm run build-storybook`,
+and fails on unformatted files, any type error, or any lint error. For
 shared UI changes, also inspect the relevant Storybook stories.
 
 `npm run start` (the Docker production path) runs `vite build --watch` without

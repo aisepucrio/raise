@@ -109,8 +109,8 @@ export default function StackOverflowCollect() {
               What to collect
             </h3>
             <p className="text-xs text-(--color-secondary-muted)">
-              Questions are always collected with their answers and comments.
-              A question with several of the tags is stored once. Running a
+              Questions are always collected with their answers and comments. A
+              question with several of the tags is stored once. Running a
               collection again updates what changed.
             </p>
           </div>
@@ -141,8 +141,8 @@ export default function StackOverflowCollect() {
               </span>
             </h3>
             <p className="text-xs text-(--color-secondary-muted)">
-              Leave it empty to collect every question. Each request returns
-              100 questions, and a key has 10,000 requests a day.
+              Leave it empty to collect every question. Each request returns 100
+              questions, and a key has 10,000 requests a day.
             </p>
           </div>
           <StartEndDateFilter

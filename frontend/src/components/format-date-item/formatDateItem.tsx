@@ -62,5 +62,9 @@ export function FormatDateItem({
 }: FormatDateItemProps) {
   const formattedValue = formatDateItemValue(value, locale);
 
-  return <span title={typeof value === "string" ? value : undefined}>{formattedValue}</span>;
+  return (
+    <span title={typeof value === "string" ? value : undefined}>
+      {formattedValue}
+    </span>
+  );
 }

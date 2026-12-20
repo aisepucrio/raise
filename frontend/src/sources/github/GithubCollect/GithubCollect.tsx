@@ -9,9 +9,7 @@ import {
 } from "@/components/collect";
 import { FormDateSelector } from "@/components/form";
 import { StartEndDateFilter } from "@/components/start-end-datefilter";
-import {
-  useStartCollectionMutation,
-} from "@/data";
+import { useStartCollectionMutation } from "@/data";
 import { runCollectWithFeedback } from "@/sources/shared/CollectShared";
 import {
   CollectRoleNotice,
@@ -68,8 +66,7 @@ export default function GithubCollect() {
   const usesGithub = resources.length > 0;
   const isDated = resources.some((r) => DATED_RESOURCES.includes(r));
   const isUpdatable = resources.some((r) => UPDATABLE_RESOURCES.includes(r));
-  const showTokenWarning =
-    usesGithub && hasCredential === false;
+  const showTokenWarning = usesGithub && hasCredential === false;
 
   // Inserts the new repository already normalized/validated by the modal.
   function handleAddRepository(normalizedRepository: string) {

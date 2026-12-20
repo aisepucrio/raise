@@ -23,9 +23,9 @@ describe("parseGithubUrl", () => {
     );
   });
   it("returns owner/repo from an issues URL", () => {
-    expect(
-      parseGithubUrl("https://github.com/facebook/react/issues/123"),
-    ).toBe("facebook/react");
+    expect(parseGithubUrl("https://github.com/facebook/react/issues/123")).toBe(
+      "facebook/react",
+    );
   });
   it("returns owner/repo from a pull request URL", () => {
     expect(parseGithubUrl("https://github.com/facebook/react/pull/456")).toBe(
@@ -33,9 +33,9 @@ describe("parseGithubUrl", () => {
     );
   });
   it("returns owner/repo from a tree URL", () => {
-    expect(
-      parseGithubUrl("https://github.com/facebook/react/tree/main"),
-    ).toBe("facebook/react");
+    expect(parseGithubUrl("https://github.com/facebook/react/tree/main")).toBe(
+      "facebook/react",
+    );
   });
   it("returns owner/repo from a protocol-less github.com URL", () => {
     expect(parseGithubUrl("github.com/facebook/react/issues/1")).toBe(
@@ -57,7 +57,9 @@ describe("parseGithubUrl", () => {
   });
   it("returns null for unsupported GitHub subdomains", () => {
     expect(parseGithubUrl("https://gist.github.com/owner/repo")).toBeNull();
-    expect(parseGithubUrl("https://api.github.com/repos/owner/repo")).toBeNull();
+    expect(
+      parseGithubUrl("https://api.github.com/repos/owner/repo"),
+    ).toBeNull();
     expect(
       parseGithubUrl("https://raw.githubusercontent.com/owner/repo/main/a"),
     ).toBeNull();
@@ -82,9 +84,7 @@ describe("parseGithubUrl", () => {
     expect(parseGithubUrl("https://github.com/owner")).toBeNull();
   });
   it("handles trailing slash on repo URL", () => {
-    expect(parseGithubUrl("https://github.com/owner/repo/")).toBe(
-      "owner/repo",
-    );
+    expect(parseGithubUrl("https://github.com/owner/repo/")).toBe("owner/repo");
   });
   it("returns owner/repo from a releases URL", () => {
     expect(
@@ -120,7 +120,9 @@ describe("parseGithubRepositoryInput", () => {
     ).toBeNull();
     expect(parseGithubRepositoryInput("notgithub.com/owner/repo")).toBeNull();
     expect(parseGithubRepositoryInput("notgithub.com/repo")).toBeNull();
-    expect(parseGithubRepositoryInput("https://gist.github.com/a/b")).toBeNull();
+    expect(
+      parseGithubRepositoryInput("https://gist.github.com/a/b"),
+    ).toBeNull();
     expect(parseGithubRepositoryInput("git@gitlab.com:a/b.git")).toBeNull();
     expect(parseGithubRepositoryInput("owner/..")).toBeNull();
   });
@@ -139,11 +141,15 @@ describe("parseJiraUrl", () => {
   });
   it("extracts site and key from a backlog URL", () => {
     expect(
-      parseJiraUrl("https://your-org.atlassian.net/jira/software/projects/PROJ/backlogs"),
+      parseJiraUrl(
+        "https://your-org.atlassian.net/jira/software/projects/PROJ/backlogs",
+      ),
     ).toEqual({ site, key: "PROJ" });
   });
   it("extracts site and key from an issue URL, upper-casing the key", () => {
-    expect(parseJiraUrl("https://Your-Org.atlassian.net/browse/proj-42")).toEqual({
+    expect(
+      parseJiraUrl("https://Your-Org.atlassian.net/browse/proj-42"),
+    ).toEqual({
       site,
       key: "PROJ",
     });
@@ -156,7 +162,9 @@ describe("parseJiraUrl", () => {
   });
   it("returns null without a protocol, a key, or any input", () => {
     expect(parseJiraUrl("your-org.atlassian.net/browse/PROJ-1")).toBeNull();
-    expect(parseJiraUrl("https://your-org.atlassian.net/jira/dashboards")).toBeNull();
+    expect(
+      parseJiraUrl("https://your-org.atlassian.net/jira/dashboards"),
+    ).toBeNull();
     expect(parseJiraUrl("")).toBeNull();
   });
 });
@@ -164,7 +172,9 @@ describe("parseJiraUrl", () => {
 describe("parseStackOverflowTagUrl", () => {
   it("extracts the tags of a tagged-questions URL", () => {
     expect(
-      parseStackOverflowTagUrl("https://stackoverflow.com/questions/tagged/go+rust?tab=Newest"),
+      parseStackOverflowTagUrl(
+        "https://stackoverflow.com/questions/tagged/go+rust?tab=Newest",
+      ),
     ).toEqual(["go", "rust"]);
     expect(
       parseStackOverflowTagUrl("stackoverflow.com/questions/tagged/Go%20Rust"),
@@ -172,12 +182,18 @@ describe("parseStackOverflowTagUrl", () => {
   });
   it("decodes a percent-encoded plus inside a tag", () => {
     expect(
-      parseStackOverflowTagUrl("https://www.stackoverflow.com/tags/c%2b%2b/info"),
+      parseStackOverflowTagUrl(
+        "https://www.stackoverflow.com/tags/c%2b%2b/info",
+      ),
     ).toEqual(["c++"]);
   });
   it("returns null for other sites, paths or plain tags", () => {
-    expect(parseStackOverflowTagUrl("https://superuser.com/questions/tagged/linux")).toBeNull();
-    expect(parseStackOverflowTagUrl("https://stackoverflow.com/questions/123/title")).toBeNull();
+    expect(
+      parseStackOverflowTagUrl("https://superuser.com/questions/tagged/linux"),
+    ).toBeNull();
+    expect(
+      parseStackOverflowTagUrl("https://stackoverflow.com/questions/123/title"),
+    ).toBeNull();
     expect(parseStackOverflowTagUrl("go")).toBeNull();
     expect(parseStackOverflowTagUrl("")).toBeNull();
   });

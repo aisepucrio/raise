@@ -36,7 +36,10 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["top", "left"],
       description: "Visual label position relative to content.",
-      table: { type: { summary: "\"top\" | \"left\"" }, defaultValue: { summary: "top" } },
+      table: {
+        type: { summary: '"top" | "left"' },
+        defaultValue: { summary: "top" },
+      },
     },
     className: {
       control: false,
@@ -148,7 +151,8 @@ export const OutlinedVsFilled: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Visual comparison between `outlined` and `filled` field styles.",
+        story:
+          "Visual comparison between `outlined` and `filled` field styles.",
       },
     },
   },

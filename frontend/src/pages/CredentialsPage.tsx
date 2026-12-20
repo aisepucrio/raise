@@ -45,8 +45,12 @@ function isMined(platform: PlatformInfo) {
 // Public fields as they are, secret fields as their last characters.
 function describeFields(credential: Credential) {
   return [
-    ...Object.entries(credential.public ?? {}).map(([name, value]) => `${name}: ${value}`),
-    ...Object.entries(credential.secret_hints ?? {}).map(([name, hint]) => `${name}: …${hint}`),
+    ...Object.entries(credential.public ?? {}).map(
+      ([name, value]) => `${name}: ${value}`,
+    ),
+    ...Object.entries(credential.secret_hints ?? {}).map(
+      ([name, hint]) => `${name}: …${hint}`,
+    ),
   ].join(", ");
 }
 
@@ -55,7 +59,10 @@ function describeQuota(credential: Credential) {
   const quotas = credential.last_test_result?.quotas ?? [];
   if (quotas.length === 0) return "-";
   const lowest = quotas.reduce((a, b) =>
-    a.requests_remaining / a.request_limit <= b.requests_remaining / b.request_limit ? a : b,
+    a.requests_remaining / a.request_limit <=
+    b.requests_remaining / b.request_limit
+      ? a
+      : b,
   );
   const format = new Intl.NumberFormat("en-US");
   return `${format.format(lowest.requests_remaining)} / ${format.format(lowest.request_limit)} (${lowest.scope})`;
@@ -77,7 +84,8 @@ export default function CredentialsPage() {
   // Platforms that take credentials. Those that can't collect yet are listed
   // too, so their tokens can be stored ahead of time.
   const platforms = useMemo(
-    () => (platformsQuery.data ?? []).filter((p) => p.credential_kinds.length > 0),
+    () =>
+      (platformsQuery.data ?? []).filter((p) => p.credential_kinds.length > 0),
     [platformsQuery.data],
   );
 
@@ -94,7 +102,9 @@ export default function CredentialsPage() {
     platform?.credential_kinds.find((k) => k.name === kindName) ??
     platform?.credential_kinds[0];
 
-  const missingField = kind?.fields.find((f) => !f.optional && !fields[f.name]?.trim());
+  const missingField = kind?.fields.find(
+    (f) => !f.optional && !fields[f.name]?.trim(),
+  );
   const canSubmit = Boolean(platform && kind && label.trim() && !missingField);
 
   function resetForm() {
@@ -145,22 +155,34 @@ export default function CredentialsPage() {
       }
     } catch (error) {
       toast.error(undefined, {
-        description: getQueryErrorMessage(error, "Couldn't test the credential."),
+        description: getQueryErrorMessage(
+          error,
+          "Couldn't test the credential.",
+        ),
       });
     }
   }
 
   async function handleDelete(credential: Credential) {
     // Deleting can't be undone: the secret would have to be entered again.
-    if (!window.confirm(`Delete the credential "${credential.label}"? This can't be undone.`)) {
+    if (
+      !window.confirm(
+        `Delete the credential "${credential.label}"? This can't be undone.`,
+      )
+    ) {
       return;
     }
     try {
       await deleteMutation.mutateAsync(credential.id);
-      toast.success(undefined, { description: `Deleted "${credential.label}".` });
+      toast.success(undefined, {
+        description: `Deleted "${credential.label}".`,
+      });
     } catch (error) {
       toast.error(undefined, {
-        description: getQueryErrorMessage(error, "Couldn't delete the credential."),
+        description: getQueryErrorMessage(
+          error,
+          "Couldn't delete the credential.",
+        ),
       });
     }
   }
@@ -249,16 +271,29 @@ export default function CredentialsPage() {
               autoComplete={field.secret ? "new-password" : "off"}
               value={fields[field.name] ?? ""}
               onChange={(event) =>
-                setFields((current) => ({ ...current, [field.name]: event.target.value }))
+                setFields((current) => ({
+                  ...current,
+                  [field.name]: event.target.value,
+                }))
               }
-              hint={field.secret ? "Encrypted at rest; never shown again." : undefined}
+              hint={
+                field.secret
+                  ? "Encrypted at rest; never shown again."
+                  : undefined
+              }
               required={!field.optional}
             />
           ))}
 
           {addMutation.isError ? (
-            <p role="alert" className="text-sm text-(--color-red) md:col-span-2">
-              {getQueryErrorMessage(addMutation.error, "Couldn't add the credential.")}
+            <p
+              role="alert"
+              className="text-sm text-(--color-red) md:col-span-2"
+            >
+              {getQueryErrorMessage(
+                addMutation.error,
+                "Couldn't add the credential.",
+              )}
             </p>
           ) : null}
 
@@ -266,7 +301,9 @@ export default function CredentialsPage() {
             <Button
               type="submit"
               fullWidth={false}
-              text={addMutation.isPending ? "Adding and testing…" : "Add credential"}
+              text={
+                addMutation.isPending ? "Adding and testing…" : "Add credential"
+              }
               icon={<KeyRound />}
               disabled={addMutation.isPending || !canSubmit}
             />
@@ -279,10 +316,15 @@ export default function CredentialsPage() {
       )}
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-(--color-secondary)">Credentials</h2>
+        <h2 className="text-sm font-semibold text-(--color-secondary)">
+          Credentials
+        </h2>
         {credentialsQuery.isError ? (
           <p className="text-sm text-(--color-red)">
-            {getQueryErrorMessage(credentialsQuery.error, "Failed to load credentials.")}
+            {getQueryErrorMessage(
+              credentialsQuery.error,
+              "Failed to load credentials.",
+            )}
           </p>
         ) : null}
         <div className="overflow-auto rounded-xl border-2 border-(--color-secondary-soft) p-2">
@@ -295,7 +337,9 @@ export default function CredentialsPage() {
                 <TableHead>Status</TableHead>
                 <TableHead>Quota left</TableHead>
                 <TableHead>Last tested</TableHead>
-                {isAdmin ? <TableHead className="text-right">Actions</TableHead> : null}
+                {isAdmin ? (
+                  <TableHead className="text-right">Actions</TableHead>
+                ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -324,7 +368,9 @@ export default function CredentialsPage() {
                 return (
                   <TableRow key={credential.id}>
                     <TableCell>{platformLabel(credential.platform)}</TableCell>
-                    <TableCell className="font-medium">{credential.label}</TableCell>
+                    <TableCell className="font-medium">
+                      {credential.label}
+                    </TableCell>
                     <TableCell className="max-w-64 whitespace-normal wrap-break-word">
                       {describeFields(credential)}
                     </TableCell>
@@ -338,7 +384,9 @@ export default function CredentialsPage() {
                         </span>
                       ) : null}
                       {result && !result.ok && result.reason ? (
-                        <span className="block text-xs text-(--color-rose)">{result.reason}</span>
+                        <span className="block text-xs text-(--color-rose)">
+                          {result.reason}
+                        </span>
                       ) : null}
                     </TableCell>
                     <TableCell>{describeQuota(credential)}</TableCell>

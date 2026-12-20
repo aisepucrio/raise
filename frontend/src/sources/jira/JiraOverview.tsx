@@ -102,10 +102,7 @@ export default function JiraOverview() {
     dashboardQuery.isPending,
   );
   const statsError = dashboardQuery.isError
-    ? getQueryErrorMessage(
-        dashboardQuery.error,
-        "Failed to load Jira metrics.",
-      )
+    ? getQueryErrorMessage(dashboardQuery.error, "Failed to load Jira metrics.")
     : null;
 
   // Date range covers issue creation timestamps; leave maxDate unbounded so

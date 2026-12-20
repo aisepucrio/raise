@@ -47,16 +47,25 @@ describe("buildRemovePartMessage", () => {
   it.each([
     ["metadata", "Stars, forks and languages."],
     ["issues", "Issues with comments and timeline events."],
-    ["pull_requests", "Pull requests with commits, reviews and review comments."],
+    [
+      "pull_requests",
+      "Pull requests with commits, reviews and review comments.",
+    ],
     ["commits", "Commit authors and pull request links."],
     ["releases", "Releases with their assets."],
   ])("shows the API description for GitHub %s", (key, description) => {
     const part: DataPart = {
-      platform: "github", key, label: key, description,
-      item_count: 1, shared_count: 0, last_mined_at: null,
+      platform: "github",
+      key,
+      label: key,
+      description,
+      item_count: 1,
+      shared_count: 0,
+      last_mined_at: null,
     };
-    expect(buildRemovePartMessage(part, "github.com/org/repo", "forks"))
-      .toContain(description);
+    expect(
+      buildRemovePartMessage(part, "github.com/org/repo", "forks"),
+    ).toContain(description);
   });
 
   it("includes platform, host/path, cascade note, and retained shared count", () => {
@@ -80,6 +89,8 @@ describe("buildRemovePartMessage", () => {
     expect(message).toContain('Git "Commits" (1,200)');
     expect(message).toContain("github.com/spf13/cobra");
     expect(message).toContain("also removes their changed files");
-    expect(message).toContain("35 that other repositories also contain will be kept");
+    expect(message).toContain(
+      "35 that other repositories also contain will be kept",
+    );
   });
 });

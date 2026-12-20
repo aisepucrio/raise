@@ -52,7 +52,8 @@ function DemoPagination({
 
         {visiblePages.map((page, index) => {
           const previousPage = visiblePages[index - 1];
-          const hasGap = typeof previousPage === "number" && page - previousPage > 1;
+          const hasGap =
+            typeof previousPage === "number" && page - previousPage > 1;
 
           return (
             <Fragment key={page}>

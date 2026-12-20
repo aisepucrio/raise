@@ -16,7 +16,9 @@ export function getFormControlClassName(
 ) {
   return cn(
     formControlSharedClassName,
-    variant === "filled" ? formControlFilledClassName : formControlOutlinedClassName,
+    variant === "filled"
+      ? formControlFilledClassName
+      : formControlOutlinedClassName,
   );
 }
 

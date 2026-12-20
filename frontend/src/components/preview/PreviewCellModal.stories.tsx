@@ -36,15 +36,17 @@ const meta = {
     dialogLabel: {
       control: { type: "text" },
       description: "label accessible aplicado to dialog.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Cell content preview" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Cell content preview" },
+      },
     },
   },
   parameters: {
     wrapperSize: "large",
     docs: {
       description: {
-        component:
-          "Modal to display full cell content.",
+        component: "Modal to display full cell content.",
       },
     },
   },
@@ -57,7 +59,8 @@ export const Default: Story = {
   parameters: {
     docs: {
       description: {
-        story: "Abre the modal with the object of Example rendered in the preview of code.",
+        story:
+          "Abre the modal with the object of Example rendered in the preview of code.",
       },
     },
   },

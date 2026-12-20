@@ -21,20 +21,29 @@ export function useJiraProjectsQuery(options?: HookQueryOptions) {
   });
 }
 
-export function useJiraSiteUserCountQuery(siteId: number | null, options?: HookQueryOptions) {
+export function useJiraSiteUserCountQuery(
+  siteId: number | null,
+  options?: HookQueryOptions,
+) {
   return useQuery({
     queryKey: queryKeys.jira.siteUsers(siteId ?? 0),
     enabled: siteId !== null && (options?.enabled ?? true),
-    queryFn: ({ signal }) => jiraService.countSiteUsers(siteId ?? 0, { signal }),
+    queryFn: ({ signal }) =>
+      jiraService.countSiteUsers(siteId ?? 0, { signal }),
   });
 }
 
 export function useJiraProjectDataQuery(project: JiraProjectRef | null) {
   return useQuery({
-    queryKey: queryKeys.jira.projectData(project?.siteId ?? 0, project?.jiraId ?? ""),
+    queryKey: queryKeys.jira.projectData(
+      project?.siteId ?? 0,
+      project?.jiraId ?? "",
+    ),
     enabled: project !== null,
     queryFn: ({ signal }) =>
-      jiraService.getProjectData(project ?? { siteId: 0, jiraId: "" }, { signal }),
+      jiraService.getProjectData(project ?? { siteId: 0, jiraId: "" }, {
+        signal,
+      }),
   });
 }
 
@@ -45,7 +54,10 @@ export function useRemoveJiraProjectDataMutation() {
     mutationFn: ({ project, key }: { project: JiraProjectRef; key: string }) =>
       jiraService.removeProjectPart(project, key),
     onSuccess: (data, { project }) => {
-      queryClient.setQueryData(queryKeys.jira.projectData(project.siteId, project.jiraId), data);
+      queryClient.setQueryData(
+        queryKeys.jira.projectData(project.siteId, project.jiraId),
+        data,
+      );
       return invalidateMinedDataQueries(queryClient);
     },
   });

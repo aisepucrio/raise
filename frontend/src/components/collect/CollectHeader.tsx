@@ -18,7 +18,9 @@ export function CollectHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold text-(--color-secondary)">{title}</h2>
+        <h2 className="text-lg font-semibold text-(--color-secondary)">
+          {title}
+        </h2>
         <p className="text-sm text-(--color-secondary-muted)">{description}</p>
       </div>
 

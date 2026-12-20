@@ -85,12 +85,18 @@ const meta = {
     loading: {
       control: { type: "boolean" },
       description: "Enables loading state with loader.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     error: {
       control: { type: "text" },
       description: "Error message shown in place of the chart.",
-      table: { type: { summary: "string | null" }, defaultValue: { summary: "null" } },
+      table: {
+        type: { summary: "string | null" },
+        defaultValue: { summary: "null" },
+      },
     },
     height: {
       control: { type: "number" },
@@ -110,7 +116,9 @@ const meta = {
     colors: {
       control: false,
       description: "Fixed color palette or function to resolve series color.",
-      table: { type: { summary: "string[] | ((serie: { id: string }) => string)" } },
+      table: {
+        type: { summary: "string[] | ((serie: { id: string }) => string)" },
+      },
     },
   },
   parameters: {

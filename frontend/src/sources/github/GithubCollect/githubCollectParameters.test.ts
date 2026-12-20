@@ -7,7 +7,11 @@ const noDates = { createdFrom: "", createdTo: "", updatedSince: "" };
 describe("buildGithubCollectionParameters", () => {
   it("sends no GitHub enrichment for a commits-only collection", () => {
     expect(
-      buildGithubCollectionParameters(["spf13/cobra"], ["git_commits"], noDates),
+      buildGithubCollectionParameters(
+        ["spf13/cobra"],
+        ["git_commits"],
+        noDates,
+      ),
     ).toEqual({ urls: ["https://github.com/spf13/cobra"], commits: true });
   });
 
@@ -35,7 +39,11 @@ describe("buildGithubCollectionParameters", () => {
       buildGithubCollectionParameters(
         ["spf13/cobra"],
         ["git_commits", "issues", "releases"],
-        { createdFrom: "2024-01-01", createdTo: "2024-12-31", updatedSince: "2025-06-01" },
+        {
+          createdFrom: "2024-01-01",
+          createdTo: "2024-12-31",
+          updatedSince: "2025-06-01",
+        },
       ),
     ).toEqual({
       urls: ["https://github.com/spf13/cobra"],
@@ -54,11 +62,15 @@ describe("buildGithubCollectionParameters", () => {
   it("drops dates that don't apply to the selected resources", () => {
     // Releases can't be filtered by update time; metadata by neither.
     expect(
-      buildGithubCollectionParameters(["spf13/cobra"], ["metadata", "releases"], {
-        createdFrom: "",
-        createdTo: "",
-        updatedSince: "2025-06-01",
-      }).enrich?.github,
+      buildGithubCollectionParameters(
+        ["spf13/cobra"],
+        ["metadata", "releases"],
+        {
+          createdFrom: "",
+          createdTo: "",
+          updatedSince: "2025-06-01",
+        },
+      ).enrich?.github,
     ).toEqual({ resources: ["metadata", "releases"] });
     expect(
       buildGithubCollectionParameters(["spf13/cobra"], ["metadata"], {

@@ -1,0 +1,7 @@
+# Generated or vendored output.
+dist
+storybook-static
+package-lock.json
+
+# Docs are wrapped and laid out by hand.
+*.md

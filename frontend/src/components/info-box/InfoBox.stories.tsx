@@ -14,7 +14,10 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["primary", "secondary"],
       description: "Card visual variant.",
-      table: { type: { summary: "\"primary\" | \"secondary\"" }, defaultValue: { summary: "primary" } },
+      table: {
+        type: { summary: '"primary" | "secondary"' },
+        defaultValue: { summary: "primary" },
+      },
     },
     title: {
       control: { type: "text" },
@@ -41,8 +44,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Card to display a metric with title and value.",
+        component: "Card to display a metric with title and value.",
       },
     },
   },

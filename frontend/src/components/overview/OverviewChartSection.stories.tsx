@@ -68,8 +68,7 @@ const meta = {
     wrapperSize: "large",
     docs: {
       description: {
-        component:
-          "Main chart section on the overview screen.",
+        component: "Main chart section on the overview screen.",
       },
     },
   },

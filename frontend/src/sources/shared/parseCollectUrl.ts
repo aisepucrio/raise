@@ -32,10 +32,7 @@ export function parseGithubUrl(input: string): string | null {
 
   // Must either have a scheme or start with an explicit allowed GitHub host.
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
-  if (
-    !hasScheme &&
-    !/^(?:www\.)?github\.com\//i.test(trimmed)
-  ) {
+  if (!hasScheme && !/^(?:www\.)?github\.com\//i.test(trimmed)) {
     return null;
   }
 

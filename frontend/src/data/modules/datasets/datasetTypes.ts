@@ -51,7 +51,11 @@ export type DatasetExportFormat = "csv" | "json" | "jsonl";
 
 // Builds the query string the API expects, with repeated keys for arrays.
 export function toDatasetSearchParams(
-  filters: DatasetFilters & { limit?: number; cursor?: string; format?: string },
+  filters: DatasetFilters & {
+    limit?: number;
+    cursor?: string;
+    format?: string;
+  },
 ) {
   const params = new URLSearchParams();
   const { columns, ...rest } = filters;

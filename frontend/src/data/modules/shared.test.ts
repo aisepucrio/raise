@@ -20,8 +20,18 @@ describe("toApiSince / toApiUntil", () => {
 describe("mergeDateRanges", () => {
   it("takes the earliest first_at and latest last_at as UTC dates", () => {
     const bounds = mergeDateRanges([
-      { platform: "git", entity: null, first_at: "2013-09-03T17:40:26-03:00", last_at: "2026-07-10T21:43:07-03:00" },
-      { platform: "github", entity: null, first_at: "2015-01-01T00:00:00Z", last_at: "2026-08-01T00:00:00Z" },
+      {
+        platform: "git",
+        entity: null,
+        first_at: "2013-09-03T17:40:26-03:00",
+        last_at: "2026-07-10T21:43:07-03:00",
+      },
+      {
+        platform: "github",
+        entity: null,
+        first_at: "2015-01-01T00:00:00Z",
+        last_at: "2026-08-01T00:00:00Z",
+      },
     ]);
     expect(bounds).toEqual({ minDate: "2013-09-03", maxDate: "2026-08-01" });
   });

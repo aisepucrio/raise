@@ -5,7 +5,10 @@ import { queryKeys } from "../../query/keys";
 import type { HookQueryOptions } from "../shared";
 import { repositoryService } from "./repositoryService";
 
-export function useRepositoryDataQuery(id: number | null, options?: HookQueryOptions) {
+export function useRepositoryDataQuery(
+  id: number | null,
+  options?: HookQueryOptions,
+) {
   return useQuery({
     queryKey: queryKeys.repositories.data(id ?? 0),
     enabled: id !== null && (options?.enabled ?? true),
@@ -17,8 +20,15 @@ export function useRepositoryDataQuery(id: number | null, options?: HookQueryOpt
 export function useRemoveRepositoryDataMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, platform, key }: { id: number; platform: PlatformId; key: string }) =>
-      repositoryService.removePart(id, platform, key),
+    mutationFn: ({
+      id,
+      platform,
+      key,
+    }: {
+      id: number;
+      platform: PlatformId;
+      key: string;
+    }) => repositoryService.removePart(id, platform, key),
     onSuccess: (data, { id }) => {
       queryClient.setQueryData(queryKeys.repositories.data(id), data);
       return invalidateMinedDataQueries(queryClient);

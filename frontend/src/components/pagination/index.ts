@@ -7,4 +7,3 @@ export {
   PaginationNext,
   PaginationEllipsis,
 } from "./pagination";
-

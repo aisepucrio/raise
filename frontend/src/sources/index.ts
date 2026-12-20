@@ -220,9 +220,11 @@ export const sourceOptions = sourceIds.map((id) => ({
 export const sectionPreviewOptionsBySource = Object.fromEntries(
   sourceIds.map((source) => {
     const groups = sectionPreviewGroupsBySource[source] as
-      | Record<string, string>
-      | undefined;
-    const labels = sectionPreviewLabelsBySource[source] as Record<string, string>;
+      Record<string, string> | undefined;
+    const labels = sectionPreviewLabelsBySource[source] as Record<
+      string,
+      string
+    >;
     return [
       source,
       (sectionPreviewIdsBySource[source] as readonly string[]).map((id) => ({

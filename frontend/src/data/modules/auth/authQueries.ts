@@ -80,7 +80,8 @@ export function useUpdateUserMutation() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.users.all });
       // Renaming yourself changes the sidebar's account footer.
       const me = queryClient.getQueryData<{ id: number }>(queryKeys.auth.me());
-      if (me?.id === user.id) queryClient.setQueryData(queryKeys.auth.me(), user);
+      if (me?.id === user.id)
+        queryClient.setQueryData(queryKeys.auth.me(), user);
     },
   });
 }

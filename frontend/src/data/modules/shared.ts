@@ -135,8 +135,12 @@ function toUtcDate(value: string | null | undefined): string | undefined {
 export function mergeDateRanges(
   ranges: readonly (DashboardDateRange | undefined)[],
 ): DateBounds {
-  const firsts = ranges.map((r) => toUtcDate(r?.first_at)).filter(Boolean) as string[];
-  const lasts = ranges.map((r) => toUtcDate(r?.last_at)).filter(Boolean) as string[];
+  const firsts = ranges
+    .map((r) => toUtcDate(r?.first_at))
+    .filter(Boolean) as string[];
+  const lasts = ranges
+    .map((r) => toUtcDate(r?.last_at))
+    .filter(Boolean) as string[];
   return {
     minDate: firsts.length ? firsts.sort()[0] : undefined,
     maxDate: lasts.length ? lasts.sort()[lasts.length - 1] : undefined,

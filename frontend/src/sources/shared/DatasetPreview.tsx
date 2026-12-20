@@ -264,8 +264,7 @@ export function DatasetPreview({
     setPagination((current) => {
       const baseCursors =
         current.signature === filterSignature ? current.cursors : [undefined];
-      const basePage =
-        current.signature === filterSignature ? current.page : 1;
+      const basePage = current.signature === filterSignature ? current.page : 1;
       const nextCursors = nextCursor
         ? [...baseCursors.slice(0, basePage), nextCursor]
         : baseCursors.slice(0, basePage);

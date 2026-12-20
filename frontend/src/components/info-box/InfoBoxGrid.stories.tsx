@@ -40,8 +40,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Responsive grid to display multiple metric cards.",
+        component: "Responsive grid to display multiple metric cards.",
       },
     },
   },

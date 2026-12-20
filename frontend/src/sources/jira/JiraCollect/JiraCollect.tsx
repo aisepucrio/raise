@@ -276,7 +276,9 @@ export default function JiraCollect() {
         knownProjects={knownProjects}
         isKnownProjectsLoading={sitesQuery.isPending || projectsQuery.isPending}
         knownProjectsError={knownEntitiesError}
-        isRetryingKnownProjects={sitesQuery.isFetching || projectsQuery.isFetching}
+        isRetryingKnownProjects={
+          sitesQuery.isFetching || projectsQuery.isFetching
+        }
         onRetryKnownProjects={retryKnownEntities}
         onClose={() => setIsAddModalOpen(false)}
         onAddProject={handleAddProject}

@@ -51,7 +51,11 @@ export function InlineErrorAlert({
                 : "min-h-8.5 px-3 py-1"
           }
           text="Retry"
-          icon={<RefreshCw className={isInline || isCompact ? "size-3" : undefined} />}
+          icon={
+            <RefreshCw
+              className={isInline || isCompact ? "size-3" : undefined}
+            />
+          }
           disabled={isRetrying}
           onClick={onRetry}
         />

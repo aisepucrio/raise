@@ -13,7 +13,11 @@ type StackOverflowParameters = {
   users?: boolean;
 };
 
-function StackOverflowCollectionTargets({ collection }: { collection: Collection }) {
+function StackOverflowCollectionTargets({
+  collection,
+}: {
+  collection: Collection;
+}) {
   const { tags } = collection.parameters as StackOverflowParameters;
   return <>{`tags: ${(tags ?? []).join(", ")}`}</>;
 }
@@ -25,7 +29,8 @@ export const stackoverflowCollectionDescriber: CollectionDescriber = {
   describeScope: (collection) => {
     const params = collection.parameters as StackOverflowParameters;
     let questions = describeCreationWindow("questions", params);
-    if (params.since) questions += ` bumped since ${collectionDay(params.since)}`;
+    if (params.since)
+      questions += ` bumped since ${collectionDay(params.since)}`;
     return params.users ? `${questions}; user profiles` : questions;
   },
 };

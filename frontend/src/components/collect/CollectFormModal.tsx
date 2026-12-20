@@ -55,7 +55,12 @@ export function CollectFormModal({
             text={cancelText}
             onClick={onClose}
           />
-          <Button type="submit" size="sm" fullWidth={false} text={confirmText} />
+          <Button
+            type="submit"
+            size="sm"
+            fullWidth={false}
+            text={confirmText}
+          />
         </div>
       </form>
     </ModalShell>

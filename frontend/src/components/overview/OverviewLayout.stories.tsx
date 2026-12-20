@@ -31,8 +31,7 @@ const meta = {
     layout: "fullscreen",
     docs: {
       description: {
-        component:
-          "Main overview layout with content area and side area.",
+        component: "Main overview layout with content area and side area.",
       },
     },
   },

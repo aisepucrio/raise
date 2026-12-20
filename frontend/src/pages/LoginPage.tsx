@@ -4,11 +4,7 @@ import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Button } from "@/components/button";
 import { FormInput } from "@/components/form";
-import {
-  getQueryErrorMessage,
-  useLoginMutation,
-  useMeQuery,
-} from "@/data";
+import { getQueryErrorMessage, useLoginMutation, useMeQuery } from "@/data";
 
 // Only same-app paths are followed after login, never another origin.
 function safeNextPath(next: string | null) {
@@ -57,10 +53,18 @@ export default function LoginPage() {
       >
         <div className="space-y-3">
           <div className="dark:hidden">
-            <img src="/LOGO_DARK.svg" alt="Dataminer" className="mx-auto h-auto w-48" />
+            <img
+              src="/LOGO_DARK.svg"
+              alt="Dataminer"
+              className="mx-auto h-auto w-48"
+            />
           </div>
           <div className="hidden dark:block">
-            <img src="/LOGO_LIGHT.svg" alt="Dataminer" className="mx-auto h-auto w-48" />
+            <img
+              src="/LOGO_LIGHT.svg"
+              alt="Dataminer"
+              className="mx-auto h-auto w-48"
+            />
           </div>
           <h1
             id="login-title"

@@ -1,4 +1,10 @@
-import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { X } from "lucide-react";
 
 export type ModalShellProps = {
@@ -19,12 +25,22 @@ export type ModalShellProps = {
 function wrapTab(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab" || event.defaultPrevented) return;
   const dialog = event.currentTarget;
-  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
-    "button, input, select, textarea, a[href], [tabindex]",
-  )).filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length);
+  const controls = Array.from(
+    dialog.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], [tabindex]",
+    ),
+  ).filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      el.getClientRects().length,
+  );
   const first = controls[0];
   const last = controls[controls.length - 1];
-  if (event.target === dialog || event.target === (event.shiftKey ? first : last)) {
+  if (
+    event.target === dialog ||
+    event.target === (event.shiftKey ? first : last)
+  ) {
     event.preventDefault();
     (event.shiftKey ? last : first)?.focus();
   }

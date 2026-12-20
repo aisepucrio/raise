@@ -12,10 +12,20 @@ import type {
 export const jiraService = {
   // Sites and projects are listed through Jira's datasets.
   listSites: (options?: RequestOptions) =>
-    datasetService.listAll<JiraSite>("jira", "sites", { sort: "base_url" }, options),
+    datasetService.listAll<JiraSite>(
+      "jira",
+      "sites",
+      { sort: "base_url" },
+      options,
+    ),
 
   listProjects: (options?: RequestOptions) =>
-    datasetService.listAll<JiraProjectRow>("jira", "projects", { sort: "key" }, options),
+    datasetService.listAll<JiraProjectRow>(
+      "jira",
+      "projects",
+      { sort: "key" },
+      options,
+    ),
 
   // How many users a site holds; they belong to the site, not a project.
   countSiteUsers: async (siteId: number, options?: RequestOptions) => {
@@ -28,10 +38,16 @@ export const jiraService = {
     return page.count;
   },
 
-  getProjectData: ({ siteId, jiraId }: JiraProjectRef, options?: RequestOptions) =>
-    api.get<JiraProjectData, JiraProjectData>(endpoints.jiraProjectData(siteId, jiraId), {
-      signal: options?.signal,
-    }),
+  getProjectData: (
+    { siteId, jiraId }: JiraProjectRef,
+    options?: RequestOptions,
+  ) =>
+    api.get<JiraProjectData, JiraProjectData>(
+      endpoints.jiraProjectData(siteId, jiraId),
+      {
+        signal: options?.signal,
+      },
+    ),
 
   // Admin only. Returns what remains. A 409 means Jira jobs of the site are
   // queued or running.

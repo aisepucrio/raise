@@ -42,8 +42,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Removable tags list with empty-state support.",
+        component: "Removable tags list with empty-state support.",
       },
     },
   },

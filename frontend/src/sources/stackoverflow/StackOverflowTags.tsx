@@ -95,7 +95,10 @@ export default function StackOverflowTags() {
             <InlineErrorAlert
               message={
                 <>
-                  {getQueryErrorMessage(tagsQuery.error, "Failed to load Stack Overflow tags.")}
+                  {getQueryErrorMessage(
+                    tagsQuery.error,
+                    "Failed to load Stack Overflow tags.",
+                  )}
                   {hasList ? " Showing the last loaded list." : ""}
                 </>
               }
@@ -132,7 +135,10 @@ export default function StackOverflowTags() {
                 ) : null}
                 {!hasList && !tagsQuery.isPending ? (
                   <TableRow>
-                    <TableCell colSpan={2} className="py-6 text-center text-(--color-secondary-muted)">
+                    <TableCell
+                      colSpan={2}
+                      className="py-6 text-center text-(--color-secondary-muted)"
+                    >
                       The list couldn't be loaded.
                     </TableCell>
                   </TableRow>
@@ -144,7 +150,11 @@ export default function StackOverflowTags() {
                     <TableRow
                       key={tag.name}
                       aria-selected={isSelected}
-                      className={isSelected ? "bg-(--color-secondary-subtle)" : "cursor-pointer"}
+                      className={
+                        isSelected
+                          ? "bg-(--color-secondary-subtle)"
+                          : "cursor-pointer"
+                      }
                       onClick={toggle}
                     >
                       <TableCell className="max-w-72 whitespace-normal wrap-break-word">
@@ -160,7 +170,8 @@ export default function StackOverflowTags() {
                         </button>
                         {typeof tag.question_count === "number" ? (
                           <span className="block text-xs text-(--color-secondary-muted)">
-                            {formatCount(tag.question_count)} questions on Stack Overflow
+                            {formatCount(tag.question_count)} questions on Stack
+                            Overflow
                           </span>
                         ) : null}
                       </TableCell>
@@ -180,7 +191,11 @@ export default function StackOverflowTags() {
             Select a tag to see what was collected for it.
           </p>
         ) : (
-          <TagDetail key={selected} tag={selected} onDeleted={() => select(null)} />
+          <TagDetail
+            key={selected}
+            tag={selected}
+            onDeleted={() => select(null)}
+          />
         )}
       </div>
     </section>
@@ -210,7 +225,10 @@ function TagDetail({ tag, onDeleted }: { tag: string; onDeleted: () => void }) {
     return (
       <InlineErrorAlert
         className="self-start rounded-xl p-4"
-        message={getQueryErrorMessage(dataQuery.error, "Failed to load the tag's data.")}
+        message={getQueryErrorMessage(
+          dataQuery.error,
+          "Failed to load the tag's data.",
+        )}
         onRetry={() => void dataQuery.refetch()}
         isRetrying={dataQuery.isFetching}
       />
@@ -229,7 +247,14 @@ function TagDetail({ tag, onDeleted }: { tag: string; onDeleted: () => void }) {
         : part.key === "answers"
           ? "Removing answers also removes the comments on them."
           : undefined;
-    if (!confirmRemovePart(part, tagLabel, "questions of other collected tags", cascadeNote)) {
+    if (
+      !confirmRemovePart(
+        part,
+        tagLabel,
+        "questions of other collected tags",
+        cascadeNote,
+      )
+    ) {
       return;
     }
     try {
@@ -248,7 +273,10 @@ function TagDetail({ tag, onDeleted }: { tag: string; onDeleted: () => void }) {
   }
 
   return (
-    <section className="space-y-3 self-start" aria-label={`Data of ${tagLabel}`}>
+    <section
+      className="space-y-3 self-start"
+      aria-label={`Data of ${tagLabel}`}
+    >
       {dataQuery.isError ? (
         <InlineErrorAlert
           message={`${getQueryErrorMessage(
@@ -292,7 +320,9 @@ function TagDetail({ tag, onDeleted }: { tag: string; onDeleted: () => void }) {
           text="Delete tag"
           icon={<Trash2 />}
           title={destructiveBlockedReason ?? "Delete tag"}
-          disabled={removeMutation.isPending || Boolean(destructiveBlockedReason)}
+          disabled={
+            removeMutation.isPending || Boolean(destructiveBlockedReason)
+          }
           onClick={() => setIsDeleteOpen(true)}
         />
       </div>
@@ -306,9 +336,9 @@ function TagDetail({ tag, onDeleted }: { tag: string; onDeleted: () => void }) {
         onRemove={(part) => void handleRemove(part)}
       />
       <p className="text-xs text-(--color-secondary-muted)">
-        Users aren't listed: they belong to their posts, and removing data
-        also removes the users no remaining post refers to. Data can't be
-        removed while a collection of the tag is running.
+        Users aren't listed: they belong to their posts, and removing data also
+        removes the users no remaining post refers to. Data can't be removed
+        while a collection of the tag is running.
       </p>
 
       <DeleteTagModal
@@ -346,7 +376,9 @@ function DeleteTagModal({
 
   async function handleConfirm() {
     await deleteMutation.mutateAsync(tag.name);
-    toast.success(undefined, { description: `Deleted [${tag.name}] and its data.` });
+    toast.success(undefined, {
+      description: `Deleted [${tag.name}] and its data.`,
+    });
     close();
     onDeleted();
   }
@@ -359,8 +391,13 @@ function DeleteTagModal({
       warning={
         collected.length > 0
           ? `This deletes [${tag.name}] and everything collected for it: ${collected
-              .map((p) => `${platformLabel(p.platform)} ${p.label} (${formatCount(p.item_count)})`)
-              .join(", ")}. Questions that also have another collected tag are kept for it, with their answers and comments, and users no remaining post refers to are deleted. It can't be undone.`
+              .map(
+                (p) =>
+                  `${platformLabel(p.platform)} ${p.label} (${formatCount(p.item_count)})`,
+              )
+              .join(
+                ", ",
+              )}. Questions that also have another collected tag are kept for it, with their answers and comments, and users no remaining post refers to are deleted. It can't be undone.`
           : `Nothing but the tag's details was collected for [${tag.name}]. Deleting it removes them. It can't be undone.`
       }
       blockedReason={blockedReason}
@@ -370,7 +407,10 @@ function DeleteTagModal({
       isPending={deleteMutation.isPending}
       error={
         deleteMutation.isError
-          ? getQueryErrorMessage(deleteMutation.error, "Couldn't delete the tag.")
+          ? getQueryErrorMessage(
+              deleteMutation.error,
+              "Couldn't delete the tag.",
+            )
           : null
       }
       onConfirm={handleConfirm}

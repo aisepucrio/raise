@@ -52,8 +52,12 @@ export const sourceUiModules: Record<SourceId, SourceUiModuleSet> = {
 };
 
 // Every source's collection describers, by the platform of the collection.
-export const collectionDescribers: Partial<Record<PlatformId, CollectionDescriber>> =
-  Object.assign({}, ...Object.values(sourceUiModules).map((m) => m.collections));
+export const collectionDescribers: Partial<
+  Record<PlatformId, CollectionDescriber>
+> = Object.assign(
+  {},
+  ...Object.values(sourceUiModules).map((m) => m.collections),
+);
 
 // maps each sourceId for modules of preview for sectionPreview.
 type SourcePreviewUiModuleSet = {

@@ -9,7 +9,8 @@ const meta = {
   argTypes: {
     status: {
       control: { type: "text" },
-      description: "Raw status received from API for normalization and display.",
+      description:
+        "Raw status received from API for normalization and display.",
       table: { type: { summary: "string | null" } },
     },
     className: {
@@ -54,13 +55,7 @@ export const Default: Story = {
 
 export const StatusList: Story = {
   render: () => {
-    const statuses = [
-      "running",
-      "completed",
-      "partial",
-      "canceled",
-      "UNKNOWN",
-    ];
+    const statuses = ["running", "completed", "partial", "canceled", "UNKNOWN"];
 
     return (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -69,7 +64,9 @@ export const StatusList: Story = {
             key={status}
             className="flex items-center justify-between rounded-md border border-(--color-secondary-subtle) px-3 py-2"
           >
-            <span className="text-sm text-(--color-secondary-muted)">{status}</span>
+            <span className="text-sm text-(--color-secondary-muted)">
+              {status}
+            </span>
             <FormatStatusItem status={status} />
           </div>
         ))}

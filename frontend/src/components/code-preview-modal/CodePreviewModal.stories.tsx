@@ -82,7 +82,10 @@ const meta = {
     dialogLabel: {
       control: { type: "text" },
       description: "Accessible dialog name for screen readers.",
-      table: { type: { summary: "string" }, defaultValue: { summary: "Cell content preview" } },
+      table: {
+        type: { summary: "string" },
+        defaultValue: { summary: "Cell content preview" },
+      },
     },
   },
   parameters: {

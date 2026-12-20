@@ -75,7 +75,10 @@ export const collectionDay = (value: string) => value.slice(0, 10);
 // collection's creation window (created_until is exclusive).
 export function describeCreationWindow(
   noun: string,
-  { created_since, created_until }: { created_since?: string; created_until?: string },
+  {
+    created_since,
+    created_until,
+  }: { created_since?: string; created_until?: string },
 ) {
   let out = noun;
   if (created_since) out += ` created from ${collectionDay(created_since)}`;

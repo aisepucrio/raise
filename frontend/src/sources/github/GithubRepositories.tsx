@@ -272,12 +272,7 @@ function RepositoryDetail({
         ? "Removing Git commits also removes their changed files, file diffs, branches, tags, and any forge commit data for this repository."
         : undefined;
     if (
-      !confirmRemovePart(
-        part,
-        fullRepoLabel,
-        "other repositories",
-        cascadeNote,
-      )
+      !confirmRemovePart(part, fullRepoLabel, "other repositories", cascadeNote)
     ) {
       return;
     }
@@ -355,7 +350,9 @@ function RepositoryDetail({
           text="Delete repository"
           icon={<Trash2 />}
           title={destructiveBlockedReason ?? "Delete repository"}
-          disabled={removeMutation.isPending || Boolean(destructiveBlockedReason)}
+          disabled={
+            removeMutation.isPending || Boolean(destructiveBlockedReason)
+          }
           onClick={() => setIsDeleteOpen(true)}
         />
       </div>

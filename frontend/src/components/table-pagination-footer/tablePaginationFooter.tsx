@@ -53,7 +53,9 @@ export function TablePaginationFooter({
   const safeCurrentPage = Math.min(Math.max(currentPage, 1), totalPages);
   const hasItems = totalItems > 0;
   const firstRowNumber = hasItems ? (safeCurrentPage - 1) * rowsPerPage + 1 : 0;
-  const lastRowNumber = hasItems ? Math.min(safeCurrentPage * rowsPerPage, totalItems) : 0;
+  const lastRowNumber = hasItems
+    ? Math.min(safeCurrentPage * rowsPerPage, totalItems)
+    : 0;
   const visiblePages = getVisiblePages(safeCurrentPage, totalPages);
   const isReachable = (page: number) =>
     maxReachablePage === undefined || page <= maxReachablePage;
@@ -128,7 +130,8 @@ export function TablePaginationFooter({
                 !isReachable(safeCurrentPage + 1)
               }
               onClick={() => {
-                if (safeCurrentPage < totalPages) onPageChange(safeCurrentPage + 1);
+                if (safeCurrentPage < totalPages)
+                  onPageChange(safeCurrentPage + 1);
               }}
             />
           </PaginationItem>

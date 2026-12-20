@@ -33,7 +33,9 @@ describe("parseStackOverflowTagsInput", () => {
   });
   it("reads a tag URL", () => {
     expect(
-      parseStackOverflowTagsInput("https://stackoverflow.com/questions/tagged/go+rust"),
+      parseStackOverflowTagsInput(
+        "https://stackoverflow.com/questions/tagged/go+rust",
+      ),
     ).toEqual({ tags: ["go", "rust"], invalid: [] });
   });
   it("reports invalid entries", () => {
@@ -46,7 +48,9 @@ describe("parseStackOverflowTagsInput", () => {
 
 describe("buildStackOverflowCollectionParameters", () => {
   it("sends only the tags when nothing else is set", () => {
-    expect(buildStackOverflowCollectionParameters(["go", "Rust"], none)).toEqual({
+    expect(
+      buildStackOverflowCollectionParameters(["go", "Rust"], none),
+    ).toEqual({
       tags: ["go", "rust"],
     });
   });

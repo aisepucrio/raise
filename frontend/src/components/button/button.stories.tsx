@@ -27,35 +27,53 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["left", "right"],
       description: "Defines icon side when text is present.",
-      table: { type: { summary: "\"left\" | \"right\"" }, defaultValue: { summary: "left" } },
+      table: {
+        type: { summary: '"left" | "right"' },
+        defaultValue: { summary: "left" },
+      },
     },
     type: {
       control: { type: "inline-radio" },
       options: ["button", "submit", "reset"],
       description: "Native button type.",
-      table: { type: { summary: "\"button\" | \"submit\" | \"reset\"" }, defaultValue: { summary: "button" } },
+      table: {
+        type: { summary: '"button" | "submit" | "reset"' },
+        defaultValue: { summary: "button" },
+      },
     },
     size: {
       control: { type: "inline-radio" },
       options: ["default", "sm"],
       description: "Visual button size.",
-      table: { type: { summary: "\"default\" | \"sm\"" }, defaultValue: { summary: "default" } },
+      table: {
+        type: { summary: '"default" | "sm"' },
+        defaultValue: { summary: "default" },
+      },
     },
     fullWidth: {
       control: { type: "boolean" },
       description: "When `true`, occupies full container width.",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "true" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "true" },
+      },
     },
     variant: {
       control: { type: "inline-radio" },
       options: ["default", "selectable"],
       description: "Visual button variant.",
-      table: { type: { summary: "\"default\" | \"selectable\"" }, defaultValue: { summary: "default" } },
+      table: {
+        type: { summary: '"default" | "selectable"' },
+        defaultValue: { summary: "default" },
+      },
     },
     selected: {
       control: { type: "boolean" },
       description: "Selected state (used in `selectable` variant).",
-      table: { type: { summary: "boolean" }, defaultValue: { summary: "false" } },
+      table: {
+        type: { summary: "boolean" },
+        defaultValue: { summary: "false" },
+      },
     },
     disabled: {
       control: { type: "boolean" },

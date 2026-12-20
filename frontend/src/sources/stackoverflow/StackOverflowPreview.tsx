@@ -62,5 +62,8 @@ function sectionComponent(
 }
 
 export const stackoverflowPreviewModules = Object.fromEntries(
-  Object.entries(sections).map(([id, section]) => [id, sectionComponent(id, section)]),
+  Object.entries(sections).map(([id, section]) => [
+    id,
+    sectionComponent(id, section),
+  ]),
 ) as Record<SectionPreviewIdBySource["stackoverflow"], ComponentType>;

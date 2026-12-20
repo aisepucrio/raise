@@ -281,7 +281,10 @@ export function TypedDeleteModal({
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="text-sm wrap-break-word text-(--color-red)">
+          <p
+            role="alert"
+            className="text-sm wrap-break-word text-(--color-red)"
+          >
             {error}
           </p>
         ) : null}

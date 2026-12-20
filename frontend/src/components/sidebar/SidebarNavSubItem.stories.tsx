@@ -15,7 +15,8 @@ const meta = {
     },
     active: {
       control: { type: "boolean" },
-      description: "Indicates whether the subitem represents the current route.",
+      description:
+        "Indicates whether the subitem represents the current route.",
       table: { type: { summary: "boolean" } },
     },
     onClick: {
@@ -33,8 +34,7 @@ const meta = {
     wrapperSize: "small",
     docs: {
       description: {
-        component:
-          "Sidebar navigation subitem for hierarchical lists.",
+        component: "Sidebar navigation subitem for hierarchical lists.",
       },
     },
   },

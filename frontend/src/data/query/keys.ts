@@ -34,7 +34,14 @@ export const queryKeys = {
     catalogue: (platform: string) =>
       ["mined", "datasets", platform, "catalogue"] as const,
     preview: (platform: string, dataset: string, params?: unknown) =>
-      ["mined", "datasets", platform, "preview", dataset, params ?? null] as const,
+      [
+        "mined",
+        "datasets",
+        platform,
+        "preview",
+        dataset,
+        params ?? null,
+      ] as const,
   },
   collections: {
     // Prefix used to invalidate everything related to collections.
@@ -51,14 +58,16 @@ export const queryKeys = {
     all: ["mined", "jira"] as const,
     sites: () => ["mined", "jira", "sites"] as const,
     projects: () => ["mined", "jira", "projects"] as const,
-    siteUsers: (siteId: number) => ["mined", "jira", "site-users", siteId] as const,
+    siteUsers: (siteId: number) =>
+      ["mined", "jira", "site-users", siteId] as const,
     projectData: (siteId: number, jiraId: string) =>
       ["mined", "jira", "project-data", siteId, jiraId] as const,
   },
   stackoverflow: {
     all: ["mined", "stackoverflow"] as const,
     tags: () => ["mined", "stackoverflow", "tags"] as const,
-    tagData: (tag: string) => ["mined", "stackoverflow", "tag-data", tag] as const,
+    tagData: (tag: string) =>
+      ["mined", "stackoverflow", "tag-data", tag] as const,
   },
   platforms: {
     all: ["platforms"] as const,

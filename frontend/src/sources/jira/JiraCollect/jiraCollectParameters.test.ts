@@ -17,13 +17,17 @@ const none = {
 
 describe("normalizeJiraSite", () => {
   it("expands an Atlassian site name", () => {
-    expect(normalizeJiraSite("your-org")).toBe("https://your-org.atlassian.net");
-  });
-  it("accepts a host or URL, keeping only the lower-case host", () => {
-    expect(normalizeJiraSite("Your-Org.atlassian.net")).toBe("https://your-org.atlassian.net");
-    expect(normalizeJiraSite("https://your-org.atlassian.net/browse/PROJ-1")).toBe(
+    expect(normalizeJiraSite("your-org")).toBe(
       "https://your-org.atlassian.net",
     );
+  });
+  it("accepts a host or URL, keeping only the lower-case host", () => {
+    expect(normalizeJiraSite("Your-Org.atlassian.net")).toBe(
+      "https://your-org.atlassian.net",
+    );
+    expect(
+      normalizeJiraSite("https://your-org.atlassian.net/browse/PROJ-1"),
+    ).toBe("https://your-org.atlassian.net");
   });
   it("rejects empty or invalid input", () => {
     expect(normalizeJiraSite("  ")).toBeNull();
@@ -33,7 +37,11 @@ describe("normalizeJiraSite", () => {
 
 describe("parseIssueTypes and isJiraProjectKey", () => {
   it("splits, trims and deduplicates issue types", () => {
-    expect(parseIssueTypes("Bug, Story ,, Bug,Task")).toEqual(["Bug", "Story", "Task"]);
+    expect(parseIssueTypes("Bug, Story ,, Bug,Task")).toEqual([
+      "Bug",
+      "Story",
+      "Task",
+    ]);
   });
   it("checks project keys like the API", () => {
     expect(isJiraProjectKey("PROJ_2")).toBe(true);
@@ -44,7 +52,9 @@ describe("parseIssueTypes and isJiraProjectKey", () => {
 
 describe("buildJiraCollectionParameters", () => {
   it("sends only the site and projects by default", () => {
-    expect(buildJiraCollectionParameters("your-org", ["proj", "OPS"], none)).toEqual({
+    expect(
+      buildJiraCollectionParameters("your-org", ["proj", "OPS"], none),
+    ).toEqual({
       site: "https://your-org.atlassian.net",
       projects: ["PROJ", "OPS"],
     });
@@ -52,13 +62,17 @@ describe("buildJiraCollectionParameters", () => {
 
   it("sends issue types, the creation window (until exclusive), since and commits", () => {
     expect(
-      buildJiraCollectionParameters("https://your-org.atlassian.net", ["PROJ"], {
-        issueTypes: "Bug, Story",
-        commits: true,
-        createdFrom: "2024-01-01",
-        createdTo: "2024-12-31",
-        updatedSince: "2025-06-01",
-      }),
+      buildJiraCollectionParameters(
+        "https://your-org.atlassian.net",
+        ["PROJ"],
+        {
+          issueTypes: "Bug, Story",
+          commits: true,
+          createdFrom: "2024-01-01",
+          createdTo: "2024-12-31",
+          updatedSince: "2025-06-01",
+        },
+      ),
     ).toEqual({
       site: "https://your-org.atlassian.net",
       projects: ["PROJ"],

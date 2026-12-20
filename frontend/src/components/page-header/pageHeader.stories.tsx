@@ -22,8 +22,7 @@ const meta = {
     wrapperSize: "medium",
     docs: {
       description: {
-        component:
-          "Page header with title, subtitle, and bottom separator.",
+        component: "Page header with title, subtitle, and bottom separator.",
       },
     },
   },

@@ -28,19 +28,23 @@ const defaultToastStyle = {
   "--normal-text": "var(--color-secondary)",
   "--normal-border": "var(--color-secondary-soft)",
   "--normal-border-hover": "var(--color-secondary-soft)",
-  "--success-bg": "color-mix(in srgb, var(--color-teal) 10%, var(--color-primary))",
+  "--success-bg":
+    "color-mix(in srgb, var(--color-teal) 10%, var(--color-primary))",
   "--success-border":
     "color-mix(in srgb, var(--color-teal) 42%, var(--color-secondary-soft))",
   "--success-text": "var(--color-teal)",
-  "--info-bg": "color-mix(in srgb, var(--color-indigo) 10%, var(--color-primary))",
+  "--info-bg":
+    "color-mix(in srgb, var(--color-indigo) 10%, var(--color-primary))",
   "--info-border":
     "color-mix(in srgb, var(--color-indigo) 42%, var(--color-secondary-soft))",
   "--info-text": "var(--color-indigo)",
-  "--warning-bg": "color-mix(in srgb, var(--color-amber) 12%, var(--color-primary))",
+  "--warning-bg":
+    "color-mix(in srgb, var(--color-amber) 12%, var(--color-primary))",
   "--warning-border":
     "color-mix(in srgb, var(--color-amber) 42%, var(--color-secondary-soft))",
   "--warning-text": "var(--color-amber)",
-  "--error-bg": "color-mix(in srgb, var(--color-rose) 10%, var(--color-primary))",
+  "--error-bg":
+    "color-mix(in srgb, var(--color-rose) 10%, var(--color-primary))",
   "--error-border":
     "color-mix(in srgb, var(--color-rose) 42%, var(--color-secondary-soft))",
   "--error-text": "var(--color-rose)",

@@ -35,7 +35,9 @@ const meta = {
     type: {
       control: { type: "text" },
       description: "Native HTML input type.",
-      table: { type: { summary: "InputHTMLAttributes<HTMLInputElement>['type']" } },
+      table: {
+        type: { summary: "InputHTMLAttributes<HTMLInputElement>['type']" },
+      },
     },
     required: {
       control: { type: "boolean" },
@@ -76,19 +78,28 @@ const meta = {
       control: { type: "inline-radio" },
       options: ["left", "right"],
       description: "Defines icon side inside input.",
-      table: { type: { summary: "\"left\" | \"right\"" }, defaultValue: { summary: "left" } },
+      table: {
+        type: { summary: '"left" | "right"' },
+        defaultValue: { summary: "left" },
+      },
     },
     labelPosition: {
       control: { type: "inline-radio" },
       options: ["top", "left"],
       description: "Label position relative to field.",
-      table: { type: { summary: "\"top\" | \"left\"" }, defaultValue: { summary: "top" } },
+      table: {
+        type: { summary: '"top" | "left"' },
+        defaultValue: { summary: "top" },
+      },
     },
     variant: {
       control: { type: "inline-radio" },
       options: ["outlined", "filled"],
       description: "Visual field variant.",
-      table: { type: { summary: "\"outlined\" | \"filled\"" }, defaultValue: { summary: "outlined" } },
+      table: {
+        type: { summary: '"outlined" | "filled"' },
+        defaultValue: { summary: "outlined" },
+      },
     },
     onChange: {
       action: "changed",

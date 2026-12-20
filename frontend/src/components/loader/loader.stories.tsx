@@ -10,8 +10,7 @@ const meta = {
     wrapperSize: "small",
     docs: {
       description: {
-        component:
-          "Centered loading indicator that adapts to container size.",
+        component: "Centered loading indicator that adapts to container size.",
       },
     },
   },

@@ -12,9 +12,9 @@ the TypeScript/TSX application. Tailwind CSS 4 and CSS variables style internal
 components; Lucide supplies icons, Nivo renders
 line charts, Motion supplies animation, and Sonner supplies toast notifications.
 Storybook 10 provides component examples; Vitest 4 runs unit tests. `tsc`
-type-checks (it gates `npm run build`), and ESLint lints JS and TS with
-typescript-eslint and the React hooks rules; CI runs both
-(`.github/workflows/tests.yml`).
+type-checks in `strict` mode (it gates `npm run build`), ESLint lints JS and TS
+with typescript-eslint and the React hooks rules, and Prettier formats the code
+with its defaults; CI checks all three (`.github/workflows/tests.yml`).
 
 [`src/main.tsx`](src/main.tsx) mounts the app in React StrictMode with:
 
@@ -527,8 +527,8 @@ When adding a source or section within this structure:
 
 - Request/response types are handwritten; there is no generated OpenAPI client
   or runtime response validation. Preview rows are untyped records.
-- `tsconfig.json` does not enable `strict`, and ESLint uses typescript-eslint's
-  `recommended` rules, not the type-aware ones.
+- ESLint uses typescript-eslint's `recommended` rules, not the type-aware
+  ones.
 - `react-refresh/only-export-components` only warns: some modules export
   helpers next to components (`DataManagement.tsx`, `CollectNotices.tsx`,
   `theme-context.tsx`, `formatDateItem.tsx`, `formatStatusItem.tsx`,

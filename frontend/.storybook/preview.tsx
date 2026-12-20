@@ -33,7 +33,8 @@ const globalLayout: Preview = {
     (Story, context) => {
       const configuredSize = context.parameters.wrapperSize;
       const wrapperSize =
-        (isWrapperSize(configuredSize) && configuredSize) || DEFAULT_WRAPPER_SIZE;
+        (isWrapperSize(configuredSize) && configuredSize) ||
+        DEFAULT_WRAPPER_SIZE;
 
       return (
         <div

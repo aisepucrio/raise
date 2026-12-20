@@ -18,8 +18,7 @@ const meta = {
     layout: "fullscreen",
     docs: {
       description: {
-        component:
-          "Base container to organize preview screen blocks.",
+        component: "Base container to organize preview screen blocks.",
       },
     },
   },

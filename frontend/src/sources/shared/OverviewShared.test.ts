@@ -11,9 +11,27 @@ const dashboard: Dashboard = {
   entity: null,
   entities: [],
   cards: [
-    { key: "issues", label: "Issues", type: "integer", value: 1234, windowed: true },
-    { key: "open_issues", label: "Open issues", type: "integer", value: 0, windowed: true },
-    { key: "stars", label: "Stars", type: "integer", value: null, windowed: false },
+    {
+      key: "issues",
+      label: "Issues",
+      type: "integer",
+      value: 1234,
+      windowed: true,
+    },
+    {
+      key: "open_issues",
+      label: "Open issues",
+      type: "integer",
+      value: 0,
+      windowed: true,
+    },
+    {
+      key: "stars",
+      label: "Stars",
+      type: "integer",
+      value: null,
+      windowed: false,
+    },
   ],
   last_mined_at: null,
 };
@@ -43,7 +61,12 @@ describe("buildDashboardCardItems", () => {
       buildDashboardCardItems(
         [
           { dashboard: undefined, key: "pull_requests", isLoading: true },
-          { dashboard: undefined, key: "commits", title: "Commits", isError: true },
+          {
+            dashboard: undefined,
+            key: "commits",
+            title: "Commits",
+            isError: true,
+          },
           { dashboard, key: "issues" },
         ],
         false,

@@ -27,14 +27,18 @@ const meta = {
     },
     onClick: {
       action: "clicked",
-      description: "Callback triggered in the click when there are no subitems.",
+      description:
+        "Callback triggered in the click when there are no subitems.",
       table: { type: { summary: "() => void" } },
     },
     subItems: {
       control: false,
-      description:
-        "Optional subitems list for hierarchical display.",
-      table: { type: { summary: "{ label: string; active: boolean; onClick: () => void }[]" } },
+      description: "Optional subitems list for hierarchical display.",
+      table: {
+        type: {
+          summary: "{ label: string; active: boolean; onClick: () => void }[]",
+        },
+      },
     },
     defaultExpanded: {
       control: "boolean",
