@@ -25,7 +25,7 @@ const version = "0.1.0"
 func RunAPI(ctx context.Context, cfg Config) error {
 	logger := NewLogger(cfg.LogLevel)
 
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, db.WithMaxConns(cfg.APIDBMaxConns()))
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"raise/internal/jobkit"
+	"raise/internal/platform/stackoverflow/sqlc"
 )
 
 const (
@@ -53,7 +54,15 @@ func (w *planTagWorker) Work(ctx context.Context, job *river.Job[PlanTagArgs]) e
 		if a.CreatedSince != nil && a.CreatedSince.After(start) {
 			start = *a.CreatedSince
 		}
-		for _, win := range listWindows(start, a.CreatedUntil, time.Now()) {
+		var windows []window
+		if a.Since != nil {
+			// Incremental runs are sparse: use a single listing window instead
+			// of firing one job per historical year.
+			windows = []window{{Start: start, End: a.CreatedUntil}}
+		} else {
+			windows = listWindows(start, a.CreatedUntil, time.Now())
+		}
+		for _, win := range windows {
 			jobs = append(jobs, jobkit.Job(ListQuestionsArgs{
 				Tag: a.Tag, CreatedSince: win.Start, CreatedUntil: win.End, Since: a.Since, Users: a.Users,
 			}))
@@ -199,17 +208,61 @@ func (w *listQuestionsWorker) Work(ctx context.Context, job *river.Job[ListQuest
 			return err
 		}
 		if a.Users {
-			// Concurrent pages can enqueue the same user before either
-			// fetch lands; the upserts converge.
-			missing, err := qtx.UsersWithoutProfile(ctx, b.userIDs())
+			uJobs, err := enqueuePendingUsers(ctx, qtx, jobkit.CollectionID(job.JobRow), b.userIDs())
 			if err != nil {
 				return err
 			}
-			jobs = append(jobs, userJobs(missing)...)
+			jobs = append(jobs, uJobs...)
 		}
 		_, err := jobkit.FromJob(ctx, job.JobRow).Enqueue(ctx, tx, jobs...)
 		return err
 	})
+}
+
+func drainUsersJob(collectionID int64) river.InsertManyParams {
+	args := DrainUsersArgs{CollectionID: collectionID}
+	opts := args.InsertOpts()
+	opts.ScheduledAt = time.Now().Add(drainUsersDelay)
+	return river.InsertManyParams{Args: args, InsertOpts: &opts}
+}
+
+// enqueuePendingUsers records unseen user IDs in the per-collection
+// stackoverflow_pending_users queue, immediately claims full 100-user batches
+// as FetchUsers jobs, and schedules a DrainUsers job whenever any partial
+// remainder exists.
+func enqueuePendingUsers(ctx context.Context, q *sqlc.Queries, collectionID int64, ids []int64) ([]river.InsertManyParams, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if _, err := q.EnqueuePendingUsers(ctx, sqlc.EnqueuePendingUsersParams{
+		CollectionID: collectionID,
+		Ids:          ids,
+	}); err != nil {
+		return nil, err
+	}
+	pending, err := q.CountPendingUsers(ctx, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	var jobs []river.InsertManyParams
+	for pending >= userBatchSize {
+		claimed, err := q.ClaimPendingUsers(ctx, sqlc.ClaimPendingUsersParams{
+			CollectionID: collectionID,
+			BatchLimit:   userBatchSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(claimed) == 0 {
+			break
+		}
+		jobs = append(jobs, jobkit.Job(FetchUsersArgs{UserIDs: claimed}))
+		pending -= int64(len(claimed))
+	}
+	if pending > 0 {
+		jobs = append(jobs, drainUsersJob(collectionID))
+	}
+	return jobs, nil
 }
 
 // userJobs batches ids into FetchUsers jobs.
@@ -220,6 +273,34 @@ func userJobs(ids []int64) []river.InsertManyParams {
 		jobs = append(jobs, jobkit.Job(FetchUsersArgs{UserIDs: chunk}))
 	}
 	return jobs
+}
+
+type drainUsersWorker struct {
+	river.WorkerDefaults[DrainUsersArgs]
+	p *Platform
+}
+
+func (w *drainUsersWorker) Work(ctx context.Context, job *river.Job[DrainUsersArgs]) error {
+	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
+		q := w.p.q.WithTx(tx)
+		var jobs []river.InsertManyParams
+		for {
+			claimed, err := q.ClaimPendingUsers(ctx, sqlc.ClaimPendingUsersParams{
+				CollectionID: job.Args.CollectionID,
+				BatchLimit:   userBatchSize,
+			})
+			if err != nil {
+				return err
+			}
+			if len(claimed) == 0 {
+				break
+			}
+			jobs = append(jobs, jobkit.Job(FetchUsersArgs{UserIDs: claimed}))
+		}
+		_ = q.PruneOldPendingUsers(ctx)
+		_, err := jobkit.FromJob(ctx, job.JobRow).Enqueue(ctx, tx, jobs...)
+		return err
+	})
 }
 
 type fetchUsersWorker struct {
@@ -234,9 +315,29 @@ func (w *fetchUsersWorker) Work(ctx context.Context, job *river.Job[FetchUsersAr
 	}
 	var users []node[restUser]
 	q := url.Values{"pagesize": {strconv.Itoa(userBatchSize)}, "filter": {userFilter}}
-	// Users deleted since are missing from the response; their cards stay.
+	// Users deleted since are missing from the response; their cards stay and
+	// profile_checked_at is updated so they aren't re-requested for 7 days.
 	if _, err := w.p.client.Get(ctx, "/users/{ids}", "/users/"+strings.Join(ids, ";"), q, &users); err != nil {
 		return err
 	}
-	return writeProfiles(ctx, w.p.q, users)
+	found := make(map[int64]bool, len(users))
+	for _, u := range users {
+		found[u.V.UserID] = true
+	}
+	var missing []int64
+	for _, id := range job.Args.UserIDs {
+		if !found[id] {
+			missing = append(missing, id)
+		}
+	}
+	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
+		qtx := w.p.q.WithTx(tx)
+		if err := writeProfiles(ctx, qtx, users); err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			return qtx.MarkUsersProfileChecked(ctx, missing)
+		}
+		return nil
+	})
 }

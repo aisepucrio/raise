@@ -287,7 +287,7 @@ func TestMirroredRepositories(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "3.git"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := NewMirrors(dir, "git", nil).MirroredRepositories()
+	ids, err := NewMirrors(dir, "git").MirroredRepositories()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestMirroredRepositories(t *testing.T) {
 	if !slices.Equal(ids, []int64{1, 42}) {
 		t.Errorf("ids = %v", ids)
 	}
-	if ids, err := NewMirrors(filepath.Join(dir, "missing"), "git", nil).MirroredRepositories(); err != nil || ids != nil {
+	if ids, err := NewMirrors(filepath.Join(dir, "missing"), "git").MirroredRepositories(); err != nil || ids != nil {
 		t.Errorf("missing directory: %v, %v", ids, err)
 	}
 }

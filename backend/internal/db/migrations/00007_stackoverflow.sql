@@ -120,12 +120,23 @@ CREATE TABLE stackoverflow_users (
     stackoverflow_created_at       timestamptz,
     stackoverflow_last_accessed_at timestamptz,
     stackoverflow_last_modified_at timestamptz,
+    profile_checked_at             timestamptz,
     raw_payload                    jsonb       NOT NULL, -- the full profile, or the latest card until it is fetched
     first_mined_at                 timestamptz NOT NULL DEFAULT now(),
     last_mined_at                  timestamptz NOT NULL DEFAULT now()
 );
 
+-- Deduplicated per-collection queue of Stack Overflow user IDs awaiting full
+-- profile lookup, drained in full 100-user batches by stackoverflow.drain_users.
+CREATE TABLE stackoverflow_pending_users (
+    collection_id    bigint      NOT NULL,
+    stackoverflow_id bigint      NOT NULL,
+    enqueued_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (collection_id, stackoverflow_id)
+);
+
 -- +goose Down
+DROP TABLE stackoverflow_pending_users;
 DROP TABLE stackoverflow_users;
 DROP TABLE stackoverflow_comments;
 DROP TABLE stackoverflow_answers;

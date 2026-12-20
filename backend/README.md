@@ -777,6 +777,7 @@ GitLab mining is still to be built; requesting GitLab enrichment returns
 | Variable | Default | Used by | Description |
 |---|---|---|---|
 | `DATABASE_URL` | (required) | all | PostgreSQL connection string |
+| `DB_MAX_CONNS` | auto (`max(32, workers+16)` for worker; `max(16, 4×CPUs)` for api) | api, worker | Maximum PostgreSQL connections in the pool (overrides `pool_max_conns` in `DATABASE_URL`) |
 | `ENCRYPTION_KEYS` | (required) | api, worker | Credential encryption keyring: `<version>:<base64>`, comma-separated |
 | `LOG_LEVEL` | `info` | api, worker | `debug`, `info`, `warn` or `error` (JSON logs to stdout) |
 | `HTTP_ADDR` | `:8000` | api | Listen address |

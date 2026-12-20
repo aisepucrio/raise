@@ -6,12 +6,15 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"runtime"
+	"slices"
 
 	"github.com/caarlos0/env/v11"
 )
 
 type Config struct {
 	DatabaseURL    string `env:"DATABASE_URL,required"`
+	DBMaxConns     int32  `env:"DB_MAX_CONNS"`
 	EncryptionKeys string `env:"ENCRYPTION_KEYS,required" envDescription:"credential encryption keys, e.g. 1:<base64>; generate with raisectl keygen"`
 	LogLevel       string `env:"LOG_LEVEL" envDefault:"info"`
 
@@ -58,7 +61,57 @@ func (c Config) validate() error {
 	if (c.AdminUsername == "") != (c.AdminPassword == "") {
 		return errors.New("set both ADMIN_USERNAME and ADMIN_PASSWORD, or neither")
 	}
+	if c.DBMaxConns < 0 {
+		return errors.New("DB_MAX_CONNS must not be negative")
+	}
 	return nil
+}
+
+// APIDBMaxConns returns the connection pool size for the API process.
+func (c Config) APIDBMaxConns() int32 {
+	if c.DBMaxConns > 0 {
+		return c.DBMaxConns
+	}
+	return max(int32(16), int32(4*runtime.NumCPU()))
+}
+
+// WorkerDBMaxConns returns the connection pool size for the worker process,
+// sized for the configured queues plus headroom for River's internal
+// connections.
+func (c Config) WorkerDBMaxConns(activeQueues []string) int32 {
+	if c.DBMaxConns > 0 {
+		return c.DBMaxConns
+	}
+	gitWorkers := c.GitConcurrency
+	if gitWorkers <= 0 {
+		gitWorkers = runtime.NumCPU()
+	}
+	ghWorkers := c.GitHubConcurrency
+	if ghWorkers <= 0 {
+		ghWorkers = 20
+	}
+	jiraWorkers := c.JiraConcurrency
+	if jiraWorkers <= 0 {
+		jiraWorkers = 10
+	}
+	soWorkers := c.StackOverflowConcurrency
+	if soWorkers <= 0 {
+		soWorkers = 5
+	}
+	queueWorkers := map[string]int{
+		"default":       5,
+		"git":           gitWorkers,
+		"github":        ghWorkers,
+		"jira":          jiraWorkers,
+		"stackoverflow": soWorkers,
+	}
+	total := 0
+	for name, n := range queueWorkers {
+		if len(activeQueues) == 0 || slices.Contains(activeQueues, name) {
+			total += n
+		}
+	}
+	return max(int32(32), int32(total+16))
 }
 
 func NewLogger(level string) *slog.Logger {

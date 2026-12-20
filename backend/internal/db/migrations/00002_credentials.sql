@@ -30,6 +30,18 @@ CREATE TABLE credential_quotas (
     PRIMARY KEY (credential_id, scope)
 );
 
+-- Shared per-account cooldowns scoped by (platform, scope, account_key), e.g.
+-- GitHub secondary rate limits, Stack Overflow throttle violations, and Jira
+-- per-site 429 backoffs.
+CREATE TABLE credential_cooldowns (
+    platform       text        NOT NULL,
+    scope          text        NOT NULL,
+    account_key    text        NOT NULL,
+    cooldown_until timestamptz NOT NULL,
+    PRIMARY KEY (platform, scope, account_key)
+);
+
 -- +goose Down
+DROP TABLE credential_cooldowns;
 DROP TABLE credential_quotas;
 DROP TABLE credentials;

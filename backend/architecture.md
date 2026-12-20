@@ -48,7 +48,10 @@ Design goals:
 **Postgres is the only infrastructure dependency.** River stores jobs in the
 same database as the application data. The main benefit is **transactional
 enqueue**: a job's data and the jobs it fans out to are committed in the same
-transaction.
+transaction. `pgxpool` is auto-sized (`max(32, configured_workers + 16)` for
+`cmd/worker`, `max(16, 4*NumCPU)` for `cmd/api`, overridable via `DB_MAX_CONNS`),
+River uses `FetchCooldown: 25ms`, and all platforms share a cloned
+`http.Transport` with `MaxIdleConns: 256` and `MaxIdleConnsPerHost: 64`.
 
 ---
 
@@ -245,38 +248,43 @@ are in [database.md](database.md#jira).
 POST /api/collections {platform:"jira", parameters:{site, projects, issue_types?, created_since?,
                                                     created_until?, since?, commits?}}
  └─ jira.plan_project × project     pins a credential; project row, custom field IDs, oldest issue in scope
-     └─ jira.list_issues × year      POST /search/jql: 1,000 IDs per page, chained by page token
+     └─ jira.list_issues × year      POST /search/jql: 5,000 IDs per page, chained by page token (single window on since)
          ├─ jira.fetch_issues × N    POST /issue/bulkfetch: 100 issues with all fields
          │   ├─ jira.fetch_changelogs       POST /changelog/bulkfetch, chained by page token
-         │   ├─ jira.fetch_issue_page × N   comments/worklogs past the first page, all pages at once
-         │   └─ jira.fetch_issue_commits    dev-status summary, then detail per integration
+         │   ├─ jira.fetch_issue_page       comments/worklogs past the first page, chained by actual returned count
+         │   └─ jira.fetch_issue_commits    dev-status detail per integration (reuses non-stale cached summary, else /summary)
          └─ jira.list_issues{next page token}
 ```
 
 - **Search is cursor-based.** Jira removed offset search (`/search`); the
   enhanced search pages with tokens, like GitHub's cursors, so listing is
-  sequential and fetching parallel (§5.3). `plan_project` splits the creation
-  range into one listing chain per year, which lists long histories in
-  parallel and keeps chains short (page tokens expire after 7 days). The last
-  window is open, so issues created after planning are listed too.
+  sequential and fetching parallel (§5.3). On full runs, `plan_project` splits
+  the creation range into one listing chain per year, which lists long histories
+  in parallel and keeps chains short (page tokens expire after 7 days); the last
+  window is open, so issues created after planning are listed too. Incremental
+  runs (`since` set) use a single listing window to avoid empty historical-year
+  requests.
 - **JQL dates are in the account's time zone**, which we don't know. Listings
   ask for a day more on each side (`jqlSlack`) and filter by the exact bounds
   themselves (`pageInWindow`).
-- **Custom fields differ per site.** `plan_project` reads `/field` once and
-  passes the sprint and development field IDs down in the job args.
+- **Custom fields differ per site.** `plan_project` reads `/field` (cached for
+  15 minutes per `(site_url, credential_id)`) and passes the sprint and
+  development field IDs down in the job args.
 - **Nested data.** A bulk fetch with all fields includes the first page of
-  comments and worklogs with their totals, so `fetch_issues` fans out every
-  remaining page at once. Changelogs aren't in it (`expand=changelog` only
+  comments and worklogs with their totals; remaining pages chain via
+  `fetch_issue_page` off the actual returned count (`startAt + len < total`) so
+  clamped `maxResults` never causes silent gaps. Changelogs aren't in it (`expand=changelog` only
   returns recent entries), so each batch gets a `fetch_changelogs` job.
   Users are stored from the objects embedded in the data; there are no
   profile requests.
 - **Development-panel commits** come from the internal `dev-status` API,
   which Atlassian doesn't document and changes without notice (GitHub's
-  `applicationType` changed in 2026). The integrations are therefore read
-  from the summary rather than hard-coded. Issues whose development field
-  shows no repository data get no request, and their stored commits are
-  cleared. It costs at least two requests per issue with commits, so it is
-  opt-in.
+  `applicationType` changed in 2026). When the issue's development custom field
+  contains a non-stale `cachedValue.summary.repository.byInstanceType`, its
+  `applicationType` keys are passed directly to `fetch_issue_commits` to skip
+  `/summary`; stale or unparsed fields fall back to `/summary`. Issues whose
+  development field shows no repository data get no request, and their stored
+  commits are cleared. It is opt-in.
 - **Snapshots and relationships.** Issues, comments and worklogs are only
   overwritten by a newer `updated` time. Links and sprint memberships are
   written, deleted (when the snapshot no longer lists them) and commit sets
@@ -358,7 +366,8 @@ POST /api/collections {platform:"stackoverflow", parameters:{tags, created_since
   exact because Stack Exchange dates are whole seconds (`ceilUnix`). Should more than a page of questions share one
   second, the job pages by number within it (`nextPage`). `total` costs as
   much as the items, so the listing isn't fanned out from a count; instead
-  `plan_tag` splits the creation range into one chain per year, like Jira.
+  `plan_tag` splits the creation range into one chain per year on full runs,
+  and uses a single window on incremental (`since`) runs, like Jira.
 - **What `since` catches.** Only what bumps a question's last activity
   ([meta](https://meta.stackexchange.com/questions/48578)): new answers,
   edits of the question or its answers, bounties, reopening and Community
@@ -384,22 +393,23 @@ POST /api/collections {platform:"stackoverflow", parameters:{tags, created_since
   are stored and served (§6.3). Errors from building or sending a request
   replace the URL with the path and scrub any remaining key or token
   (`redactError`), in mining and credential tests alike.
-- **Throttles.** Responses may carry `backoff`, after which the same method
-  must not be called for that many seconds: the client keeps a per-method
-  deadline (per worker process) and jobs snooze until it passes. A
-  `throttle_violation` (the daily quota or a request rate) marks the key
-  exhausted until the time in its message; keys without an access token share
-  the IP's quota, so rotating doesn't help. More than 30 requests a second
-  from one IP gets it banned, hence the low `STACKOVERFLOW_CONCURRENCY`
-  default (5). Rejected keys and tokens are invalidated and the request moves
-  to the next key.
+- **Throttles.** An in-process token-bucket pacer (20 req/s, burst 5) keeps
+  traffic comfortably below Stack Exchange's 30 req/s IP ban threshold.
+  Responses may carry `backoff`, after which the same method must not be called
+  for that many seconds: the client keeps a per-method deadline (per worker
+  process) and jobs snooze for the exact `backoff` duration (`Exact: true`, no
+  random jitter). A `throttle_violation` (the daily quota or a request rate)
+  marks the key exhausted until the time in its message; keys without an access
+  token share the IP's quota, so rotating doesn't help. Rejected keys and tokens
+  are invalidated and the request moves to the next key.
 - **Users follow the data.** User cards embedded in posts are stored as they
-  are seen. With `users: true`, each page enqueues `fetch_users` for its
-  users that have no profile yet, in the same transaction, like GitHub's
-  `users` (§5.3); concurrent pages can request the same user. A profile only
-  updates its user's row: a user removed (with its last post) while the
-  fetch was queued isn't recreated. Profiles fetched earlier aren't
-  refreshed, and deleted users are requested again on each run.
+  are seen. With `users: true`, each page records unseen user IDs in
+  `stackoverflow_pending_users`, claims full 100-user batches into
+  `fetch_users` immediately, and schedules a singleton `drain_users` job to
+  flush any partial remainder. A profile only updates its user's row: a user
+  removed (with its last post) while the fetch was queued isn't recreated.
+  Deleted users missing from `/users/{ids}` have `profile_checked_at` updated
+  so they are skipped for 7 days.
 - **Reads** go through the dashboard (§9.1) and the datasets (§9.2); the
   only Stack Overflow-specific endpoints remove data.
 - **Removing data**, as for Jira projects (`handlers.go`): admins delete a
@@ -487,25 +497,35 @@ Implementation details:
   (`logparse.go`), which is tested (in `git_test.go`) against a real
   repository with renames, binaries and merges.
 - **Mirrors** fetch only `refs/heads/*` and `refs/tags/*`, never GitHub's
-  `refs/pull/*`. A new mirror is built in a temporary directory and renamed
-  into place. Credentials go through `GIT_CONFIG_*` environment variables, so
-  they never appear in process arguments or in the mirror's config.
-- **Planning is incremental.** Only commits missing from `repository_commits`
-  are planned, so re-running a collection only mines new history.
+  `refs/pull/*`, and enable `fetch.writeCommitGraph=true`. Sync and removal are
+  serialised per repository on a single host with a local file lock
+  (`<mirror_dir>/<id>.git.lock`, matching the single-host locality model below)
+  so long git fetches never hold database connections. When a fetch updates refs,
+  incremental maintenance (`git maintenance run --task=loose-objects --task=incremental-repack --task=commit-graph`)
+  runs under the same lock. A new mirror is built in a temporary directory and
+  renamed into place. Credentials go through `GIT_CONFIG_*` environment
+  variables, so they never appear in process arguments or in the mirror's config.
+  `sync_mirror` overrides River's timeout to 30 minutes (`mine_diff_batch`: 10
+  minutes).
+- **Planning is incremental and fork-aware.** Only commits missing from
+  `repository_commits` are considered; commits that already exist in global
+  `commits` (e.g. from a fork) are bulk-linked via `LinkCommits` without
+  re-running `git log`, while still triggering forge enrichment
+  (`OnCommitsMined`) and missing-diff checks (`ListCommitsWithoutDiffs`).
 - **Diffs are opt-in and chained.** With `diffs: true`, each
   `mine_commit_batch` enqueues `mine_diff_batch` jobs for its commits in the
   transaction that stores them, and `plan_commits` also plans the
   repository's commits that were mined without diffs
   (`ListCommitsWithoutDiffs`), so turning diffs on later backfills them.
-  The job runs `git log -z --raw --patch` with the same rename and merge
-  options as mining (`diffOptions`), so the `--raw` entries name exactly the
-  `commit_files` rows, in the order of the patch's `diff --git` sections;
-  `ParseDiffs` pairs them by position rather than parsing the ambiguous paths
-  in the patch headers. It reads the patch line by line, keeps at most 1 MiB
-  per file and 32 MiB per commit, and stores each commit as git streams it,
-  so a batch's memory is bounded. Batches are 100 commits, smaller than
-  mining's 500, because diffs are much larger than metadata. Every file gets a
-  row (with a `NULL` diff when there are no hunks), which marks the commit's
+  The job runs `git log -z --raw --patch` outside any DB transaction, buffering
+  and flushing diffs in short transactions every ~8 MiB. It uses the same rename
+  and merge options as mining (`diffOptions`), so the `--raw` entries name
+  exactly the `commit_files` rows, in the order of the patch's `diff --git`
+  sections; `ParseDiffs` pairs them by position rather than parsing the
+  ambiguous paths in the patch headers. It reads the patch line by line, keeps
+  at most 1 MiB per file and 32 MiB per commit. Batches are 100 commits, smaller
+  than mining's 500, because diffs are much larger than metadata. Every file gets
+  a row (with a `NULL` diff when there are no hunks), which marks the commit's
   diffs as mined.
 - **Commit-level enrichment is chained, not orchestrated.** `OnCommitsMined`
   returns follow-up jobs that are inserted in the same transaction that stores
@@ -530,17 +550,21 @@ about 700 points of the 5,000-point hourly quota.
 | Resource | Jobs | Writes |
 |---|---|---|
 | `metadata` | `fetch_repository` (1 query) | `github_repositories` |
-| `issues` | `list_issues` → `fetch_issues` (25 per query) | `github_issues`, `github_issue_comments`, `github_issue_events` |
-| `pull_requests` | `list_pull_requests` → `fetch_pull_requests` (10 per query) | the above, plus `github_pull_requests`, `github_pull_request_commits`, `github_pull_request_reviews`, `github_pull_request_review_comments` |
+| `issues` | `list_issues` → `fetch_issues` (adaptive up to 60 per query, lean variant for 0 comments) | `github_issues`, `github_issue_comments`, `github_issue_events` |
+| `pull_requests` | `list_pull_requests` → `fetch_pull_requests` (adaptive up to 25 per query, lean variant for empty connections) | the above, plus `github_pull_requests`, `github_pull_request_commits`, `github_pull_request_reviews`, `github_pull_request_review_comments` |
 | `commits` | `fetch_commits` (50 per query) after each mined batch via `OnCommitsMined`; `plan_commits` → `fetch_commits` for commits mined earlier | `github_commits`, `github_commit_pull_requests` |
 | `releases` | `list_releases` (100 per query, stored directly) → `fetch_release_assets` (up to 500 assets per query) | `github_releases`, `github_release_assets` |
-| `users` | `fetch_users` (100 per query) and `fetch_bot` (one REST request), enqueued by every job above as it stores logins, and by `plan_users` for data mined earlier | `github_users` |
+| `users` | `github_pending_users` → `fetch_users` (100 per query), `drain_users` (final flush), `fetch_bot` (one REST request), and `plan_users` (7-day freshness window) | `github_users`, `github_missing_users` |
 
-- **List, then fetch in parallel.** GraphQL pages with opaque cursors, so pages
-  can't be fanned out up front. A `list_*` job fetches one page of 100 node
-  IDs, which is cheap. In the same transaction it enqueues `fetch_*` jobs for
-  those IDs (loaded with `nodes(ids:)`) and the `list_*` job for the next
-  cursor. Listing is sequential, but the expensive fetches run in parallel.
+- **List, then adaptively batch in parallel.** GraphQL pages with opaque
+  cursors, so pages can't be fanned out up front. A `list_*` job fetches one
+  page of 100 node IDs along with cheap scalar nested counts (`comments`,
+  `commits`, `reviews`, `reviewThreads`). In the same transaction it bin-packs
+  `fetch_*` jobs by nested weight (up to 60 light issues or 25 light PRs, while
+  isolating heavy mega-PRs into size-1 batches upfront and using lean queries
+  that omit empty connection nodes while keeping `totalCount` scalars to
+  re-fetch any item with newly added activity) plus the `list_*` job for the
+  next cursor.
 - **Stable cursors.** Full runs list in creation order, so new items don't
   shift the pages.
 - **Creation window.** `created_since`/`created_until` restrict issues, pull
@@ -578,13 +602,16 @@ about 700 points of the 5,000-point hourly quota.
   adoptium/temurin21-binaries take 3 list queries and 238 asset queries.
 - **Users follow the data.** Profiles can only be fetched once the data that
   refers to them is stored, so with `users` requested every job that stores
-  logins carries `users: true`. In the same transaction it enqueues fetches
-  for those of its logins that have no `github_users` row yet. Concurrent
-  batches can enqueue the same login before either fetch lands. The upserts
-  converge; the cost is about 25% more lookups (spf13/cobra: 693 lookups for
-  557 users). `plan_users` fetches every login that the repository's data
-  refers to, which also refreshes profiles mined before. `fetch_users` aliases
-  one `repositoryOwner(login:)` per login, like `fetch_commits`.
+  logins carries `users: true`. In the same transaction it records unseen
+  non-bot logins in `github_pending_users` (scoped by `collection_id` so
+  collection progress and cancellation stay isolated), immediately claims full
+  100-account batches into `fetch_users`, and schedules a `drain_users` job
+  (`ByPeriod: 2s`, `ScheduledAt: now+5s`) to flush any partial remainder when
+  mining settles. Logins that resolve to `null`
+  (or 404 bots) are recorded in `github_missing_users` (7-day negative cache).
+  `plan_users` skips profiles mined (or confirmed missing) within the last 7
+  days. `fetch_users` aliases one `repositoryOwner(login:)` per login, like
+  `fetch_commits`.
 - **Bots.** GraphQL drops the `[bot]` suffix of bot logins, and the bare name
   can belong to a real account (`dependabot` is also an organization). Every
   actor therefore selects `__typename`, and bot logins are stored with the
@@ -610,10 +637,12 @@ about 700 points of the 5,000-point hourly quota.
   and reviews, so `fullDatabaseId` (a `BigInt` sent as a string) is used
   everywhere.
 - **Secondary limits.** GitHub also caps GraphQL CPU time, at roughly 60
-  seconds of query execution per minute per user. A heavy pull request batch
-  takes about 3 seconds, so `GITHUB_CONCURRENCY=20` on a single token runs into
-  this limit. The jobs then snooze for a minute and continue. Throughput scales
-  with the number of tokens from different accounts in the pool.
+  seconds of query execution per minute per user. When a secondary rate limit
+  hits, the client marks the token's authenticated account cooled down in
+  `credential_cooldowns` until `Retry-After` (default 60s) and rotates to a
+  credential belonging to a different account; only if all accounts are cooled
+  down or exhausted does the job snooze. Throughput scales linearly with tokens
+  from distinct accounts in the pool.
 
 ### 5.4 Removing data
 
@@ -679,7 +708,9 @@ with what is nested in it. Everything runs in one transaction.
 
 ### 6.2 Error mapping
 
-`jobkit.Middleware` runs around every job:
+`jobkit.Middleware` runs around every job (logging structured `duration`,
+`duration_ms`, `api_calls`, `api_duration_ms`, `quota_remaining`, and
+`batch_splits` fields):
 
 | Worker returns | Outcome |
 |---|---|
@@ -746,14 +777,23 @@ Credentials are a **lab-wide pool** managed by admins: they are not per-user.
   | stackoverflow | `/info` (also reports the daily quota) |
 - **Leasing.** `credential.Pool` implements `platform.Leaser`.
   - `Lease(platform, scope)` picks the active credential with the most
-    remaining quota in that scope (e.g. GitHub's `graphql` and `core`), breaking
-    ties randomly. Selection takes no row locks, so many workers can lease
-    concurrently.
+    remaining quota in that scope (e.g. GitHub's `graphql` and `core`) whose
+    account is not in `credential_cooldowns`, breaking ties randomly. Selection
+    takes no row locks, so many workers can lease concurrently. Decrypted
+    credentials are cached in memory for a short TTL (45s) keyed by
+    `(id, encryption_key_version)` with immediate eviction on `Invalidate`,
+    while Postgres stays authoritative for status, quotas and cooldowns.
   - The quota count (`credential_quotas.requests_remaining`) is decremented
-    optimistically, then overwritten with the real value the API reports
-    (`lease.Report`).
-  - On a 401 the client calls `lease.Invalidate`, which takes the credential
-    out of rotation, and retries with the next one (up to 3).
+    optimistically (stopping at 1 so only an API response marks 0), then
+    reconciled monotonically (`LEAST` within the same `resets_at` window) with
+    the real value the API reports (`lease.Report`).
+  - On explicit throttles (GitHub secondary rate limits, Stack Overflow 502
+    `throttle_violation`, Jira 429), the client calls `lease.Cooldown`,
+    recording a shared per-account `cooldown_until` in `credential_cooldowns`
+    scoped by `(platform, scope, account_key)` (respected by both `Lease` and
+    `LeaseID`).
+  - On a 401 the client calls `lease.Invalidate`, which evicts the cache entry,
+    takes the credential out of rotation, and retries with the next one (up to 3).
   - `Candidates` and `LeaseID(platform, scope, id)` lease one specific
     credential instead, for platforms whose accounts see different data
     (Jira, §4.4). `LeaseID` returns a `RateLimitedError` while that

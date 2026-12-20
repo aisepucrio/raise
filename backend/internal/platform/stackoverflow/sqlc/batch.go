@@ -144,6 +144,7 @@ UPDATE stackoverflow_users SET
     stackoverflow_created_at       = $20,
     stackoverflow_last_accessed_at = $21,
     stackoverflow_last_modified_at = $22,
+    profile_checked_at             = now(),
     raw_payload                    = $23,
     last_mined_at                  = now()
 WHERE stackoverflow_id = $1

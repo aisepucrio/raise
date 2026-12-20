@@ -28,7 +28,7 @@ type WorkerOptions struct {
 func RunWorker(ctx context.Context, cfg Config, opts WorkerOptions) error {
 	logger := NewLogger(cfg.LogLevel)
 
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, db.WithMaxConns(cfg.WorkerDBMaxConns(opts.Queues)))
 	if err != nil {
 		return err
 	}
@@ -66,11 +66,12 @@ func RunWorker(ctx context.Context, cfg Config, opts WorkerOptions) error {
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:       logger,
-		Queues:       queues,
-		Workers:      workers,
-		Middleware:   []rivertype.Middleware{jobkit.NewMiddleware(pool, logger)},
-		PeriodicJobs: periodic,
+		Logger:        logger,
+		Queues:        queues,
+		Workers:       workers,
+		Middleware:    []rivertype.Middleware{jobkit.NewMiddleware(pool, logger)},
+		PeriodicJobs:  periodic,
+		FetchCooldown: 25 * time.Millisecond,
 	})
 	if err != nil {
 		return err

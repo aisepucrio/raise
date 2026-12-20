@@ -10,6 +10,58 @@ import (
 	"time"
 )
 
+const claimPendingUsers = `-- name: ClaimPendingUsers :many
+DELETE FROM stackoverflow_pending_users p
+WHERE p.collection_id = $1
+  AND p.stackoverflow_id IN (
+      SELECT s.stackoverflow_id FROM stackoverflow_pending_users s
+      WHERE s.collection_id = $1
+      ORDER BY s.enqueued_at, s.stackoverflow_id
+      FOR UPDATE SKIP LOCKED
+      LIMIT $2::integer
+  )
+RETURNING p.stackoverflow_id
+`
+
+type ClaimPendingUsersParams struct {
+	CollectionID int64 `json:"collection_id"`
+	BatchLimit   int32 `json:"batch_limit"`
+}
+
+// Atomically claims up to batch_limit pending user IDs for a collection's
+// FetchUsers job.
+func (q *Queries) ClaimPendingUsers(ctx context.Context, arg ClaimPendingUsersParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, claimPendingUsers, arg.CollectionID, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var stackoverflow_id int64
+		if err := rows.Scan(&stackoverflow_id); err != nil {
+			return nil, err
+		}
+		items = append(items, stackoverflow_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countPendingUsers = `-- name: CountPendingUsers :one
+SELECT count(*) FROM stackoverflow_pending_users
+WHERE collection_id = $1
+`
+
+func (q *Queries) CountPendingUsers(ctx context.Context, collectionID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingUsers, collectionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const dashboardActivity = `-- name: DashboardActivity :many
 WITH questions AS (
     SELECT stackoverflow_id, stackoverflow_created_at FROM stackoverflow_questions
@@ -302,6 +354,33 @@ func (q *Queries) DeleteUnreferencedUsers(ctx context.Context, userIds []int64) 
 	return err
 }
 
+const enqueuePendingUsers = `-- name: EnqueuePendingUsers :execrows
+INSERT INTO stackoverflow_pending_users (collection_id, stackoverflow_id)
+SELECT $1::bigint, u.stackoverflow_id
+FROM stackoverflow_users u
+WHERE u.stackoverflow_id = ANY($2::bigint[])
+  AND u.stackoverflow_created_at IS NULL
+  AND (u.profile_checked_at IS NULL OR u.profile_checked_at <= now() - interval '7 days')
+ORDER BY u.stackoverflow_id
+ON CONFLICT (collection_id, stackoverflow_id) DO NOTHING
+`
+
+type EnqueuePendingUsersParams struct {
+	CollectionID int64   `json:"collection_id"`
+	Ids          []int64 `json:"ids"`
+}
+
+// Records unseen user IDs without a profile into the per-collection
+// deduplicated pending queue in ID order (avoiding lock-order deadlocks),
+// skipping users recently checked (7-day negative cache).
+func (q *Queries) EnqueuePendingUsers(ctx context.Context, arg EnqueuePendingUsersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, enqueuePendingUsers, arg.CollectionID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTag = `-- name: GetTag :one
 
 SELECT name, question_count, first_mined_at, last_mined_at FROM stackoverflow_tags WHERE name = $1
@@ -407,6 +486,29 @@ FOR UPDATE
 // recreates it after a deletion commits.
 func (q *Queries) LockUsers(ctx context.Context, userIds []int64) error {
 	_, err := q.db.Exec(ctx, lockUsers, userIds)
+	return err
+}
+
+const markUsersProfileChecked = `-- name: MarkUsersProfileChecked :exec
+UPDATE stackoverflow_users
+SET profile_checked_at = now()
+WHERE stackoverflow_id = ANY($1::bigint[])
+`
+
+// Records that a profile lookup was attempted (negative cache for deleted users).
+func (q *Queries) MarkUsersProfileChecked(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, markUsersProfileChecked, ids)
+	return err
+}
+
+const pruneOldPendingUsers = `-- name: PruneOldPendingUsers :exec
+DELETE FROM stackoverflow_pending_users
+WHERE enqueued_at < now() - interval '24 hours'
+`
+
+// Cleans up stale pending rows left behind by canceled collections.
+func (q *Queries) PruneOldPendingUsers(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, pruneOldPendingUsers)
 	return err
 }
 
@@ -543,11 +645,14 @@ func (q *Queries) UpsertTag(ctx context.Context, arg UpsertTagParams) error {
 
 const usersWithoutProfile = `-- name: UsersWithoutProfile :many
 SELECT stackoverflow_id FROM stackoverflow_users
-WHERE stackoverflow_id = ANY($1::bigint[]) AND stackoverflow_created_at IS NULL
+WHERE stackoverflow_id = ANY($1::bigint[])
+  AND stackoverflow_created_at IS NULL
+  AND (profile_checked_at IS NULL OR profile_checked_at <= now() - interval '7 days')
 ORDER BY stackoverflow_id
 `
 
-// Of ids, the users whose full profile hasn't been fetched.
+// Of ids, the users whose full profile hasn't been fetched and wasn't
+// recently checked (negative cache for deleted users).
 func (q *Queries) UsersWithoutProfile(ctx context.Context, ids []int64) ([]int64, error) {
 	rows, err := q.db.Query(ctx, usersWithoutProfile, ids)
 	if err != nil {

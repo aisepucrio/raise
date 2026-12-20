@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"raise/internal/jobkit"
 	"raise/internal/platform"
 )
@@ -57,10 +59,11 @@ var errRetryCredential = errors.New("retry with another credential")
 // sees the same public data, so each request leases the key with the most
 // quota left, as GitHub's client does.
 type Client struct {
-	http   *http.Client
-	base   string
-	leaser platform.Leaser
-	now    func() time.Time
+	http    *http.Client
+	base    string
+	leaser  platform.Leaser
+	now     func() time.Time
+	limiter *rate.Limiter
 
 	// backoff holds, per method, when it may be called again. Stack
 	// Exchange sets backoff on any response and requires waiting that long
@@ -71,7 +74,14 @@ type Client struct {
 }
 
 func NewClient(hc *http.Client, base string, leaser platform.Leaser) *Client {
-	return &Client{http: hc, base: strings.TrimSuffix(base, "/"), leaser: leaser, now: time.Now, backoff: map[string]time.Time{}}
+	return &Client{
+		http:    hc,
+		base:    strings.TrimSuffix(base, "/"),
+		leaser:  leaser,
+		now:     time.Now,
+		limiter: rate.NewLimiter(rate.Limit(20), 5),
+		backoff: map[string]time.Time{},
+	}
 }
 
 // wrapper is the common response wrapper.
@@ -91,10 +101,18 @@ type wrapper struct {
 // backoff (e.g. "/users/{ids}" for path "/users/1;2").
 func (c *Client) Get(ctx context.Context, method, path string, params url.Values, out any) (bool, error) {
 	if until, ok := c.backingOff(method); ok {
-		return false, &jobkit.RateLimitedError{Platform: string(ID), ResetAt: until}
+		return false, &jobkit.RateLimitedError{Platform: string(ID), ResetAt: until, Exact: true}
 	}
 	var lastErr error
 	for range maxLeaseAttempts {
+		if err := c.limiter.Wait(ctx); err != nil {
+			return false, err
+		}
+		// Recheck after pacing and on rotation in case another response
+		// established a method backoff while we waited.
+		if until, ok := c.backingOff(method); ok {
+			return false, &jobkit.RateLimitedError{Platform: string(ID), ResetAt: until, Exact: true}
+		}
 		lease, err := c.leaser.Lease(ctx, ID, scope)
 		if err != nil {
 			return false, err
@@ -122,21 +140,25 @@ func (c *Client) get(ctx context.Context, lease platform.Lease, method, path str
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "raise-miner")
+	start := time.Now()
 	// The transport asks for gzip, which Stack Exchange always sends, and
 	// decompresses it.
 	resp, err := c.http.Do(req)
 	if err != nil {
+		jobkit.RecordAPICall(ctx, time.Since(start), 0, false)
 		return false, redactError(path, err, cred)
 	}
 	defer resp.Body.Close()
 
 	var w wrapper
 	if err := json.NewDecoder(resp.Body).Decode(&w); err != nil {
+		jobkit.RecordAPICall(ctx, time.Since(start), 0, false)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return false, &jobkit.RateLimitedError{Platform: string(ID), ResetAt: c.now().Add(defaultWait)}
 		}
 		return false, fmt.Errorf("unexpected response from Stack Exchange: %s", resp.Status)
 	}
+	jobkit.RecordAPICall(ctx, time.Since(start), w.QuotaRemaining, w.QuotaMax > 0)
 	if w.QuotaMax > 0 {
 		_ = lease.Report(ctx, platform.Quota{
 			Scope: scope, RequestLimit: w.QuotaMax, RequestsRemaining: w.QuotaRemaining, ResetsAt: nextQuotaReset(c.now()),
@@ -173,9 +195,9 @@ func (c *Client) classify(ctx context.Context, lease platform.Lease, w wrapper) 
 				reset = c.now().Add(time.Duration(max(secs, 1)) * time.Second)
 			}
 		}
-		// Recorded on the key, so its other jobs snooze without a request.
-		// A key without an access token shares the IP's quota with every
-		// other such key, so rotating wouldn't help either.
+		// Recorded via Cooldown so monotonic primary quota reconciliation
+		// (which resets at midnight) never discards a shorter throttle wait.
+		_ = lease.Cooldown(ctx, reset)
 		_ = lease.Report(ctx, platform.Quota{Scope: scope, RequestsRemaining: 0, ResetsAt: reset})
 		return &jobkit.RateLimitedError{Platform: string(ID), ResetAt: reset}
 	case 503: // temporarily_unavailable: back off.

@@ -78,6 +78,7 @@ func (p *Platform) RegisterWorkers(w *river.Workers) {
 	river.AddWorker(w, &planUsersWorker{p: p})
 	river.AddWorker(w, &fetchUsersWorker{p: p})
 	river.AddWorker(w, &fetchBotWorker{p: p})
+	river.AddWorker(w, &drainUsersWorker{p: p})
 }
 
 func (p *Platform) RegisterRoutes(api huma.API) { p.registerRoutes(api) }

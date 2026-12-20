@@ -105,13 +105,17 @@ func (c *Client) do(ctx context.Context, cred int64, method, site, path string, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
+		jobkit.RecordAPICall(ctx, time.Since(start), 0, false)
 		return false, err
 	}
 	defer resp.Body.Close()
 
-	if q, ok := parseQuota(resp.Header, scope); ok {
+	q, hasQuota := parseQuota(resp.Header, scope)
+	jobkit.RecordAPICall(ctx, time.Since(start), q.RequestsRemaining, hasQuota)
+	if hasQuota {
 		_ = lease.Report(ctx, q)
 	}
 	switch {
@@ -119,10 +123,11 @@ func (c *Client) do(ctx context.Context, cred int64, method, site, path string, 
 		_ = lease.Invalidate(ctx, "rejected by Jira (401)")
 		return false, fmt.Errorf("%w: credential %d was rejected by Jira (401)", jobkit.ErrNoCredential, cred)
 	case resp.StatusCode == http.StatusTooManyRequests:
-		// Record the credential as exhausted on this site until Retry-After,
-		// so its other jobs snooze without calling Jira.
+		// Record a per-site cooldown until Retry-After so other jobs pinned to
+		// this credential snooze without calling Jira (even if primary quota
+		// headers carried a later resets_at).
 		reset := time.Now().Add(retryAfter(resp.Header))
-		_ = lease.Report(ctx, platform.Quota{Scope: scope, RequestsRemaining: 0, ResetsAt: reset})
+		_ = lease.Cooldown(ctx, reset)
 		return false, &jobkit.RateLimitedError{Platform: string(ID), ResetAt: reset}
 	case resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "":
 		// Transient overload; Jira asks to back off like a rate limit.

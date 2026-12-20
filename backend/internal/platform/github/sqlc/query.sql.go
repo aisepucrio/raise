@@ -11,6 +11,46 @@ import (
 	"time"
 )
 
+const claimPendingUsers = `-- name: ClaimPendingUsers :many
+DELETE FROM github_pending_users p
+WHERE p.collection_id = $1
+  AND p.login_lower IN (
+      SELECT s.login_lower FROM github_pending_users s
+      WHERE s.collection_id = $1
+      ORDER BY s.enqueued_at, s.login_lower
+      FOR UPDATE SKIP LOCKED
+      LIMIT $2::integer
+  )
+RETURNING p.login
+`
+
+type ClaimPendingUsersParams struct {
+	CollectionID int64 `json:"collection_id"`
+	BatchLimit   int32 `json:"batch_limit"`
+}
+
+// Atomically claims up to batch_limit pending logins for a collection's
+// FetchUsers job.
+func (q *Queries) ClaimPendingUsers(ctx context.Context, arg ClaimPendingUsersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, claimPendingUsers, arg.CollectionID, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var login string
+		if err := rows.Scan(&login); err != nil {
+			return nil, err
+		}
+		items = append(items, login)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countContributors = `-- name: CountContributors :one
 SELECT count(*)::integer AS commit_count,
        count(DISTINCT coalesce(g.author_login, lower(c.author_email)))::integer AS contributor_count
@@ -33,6 +73,18 @@ func (q *Queries) CountContributors(ctx context.Context, repositoryID int64) (Co
 	var i CountContributorsRow
 	err := row.Scan(&i.CommitCount, &i.ContributorCount)
 	return i, err
+}
+
+const countPendingUsers = `-- name: CountPendingUsers :one
+SELECT count(*) FROM github_pending_users
+WHERE collection_id = $1
+`
+
+func (q *Queries) CountPendingUsers(ctx context.Context, collectionID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingUsers, collectionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const dashboardActivity = `-- name: DashboardActivity :many
@@ -336,6 +388,16 @@ func (q *Queries) DeleteConversations(ctx context.Context, arg DeleteConversatio
 	return err
 }
 
+const deleteMissingUsers = `-- name: DeleteMissingUsers :exec
+DELETE FROM github_missing_users
+WHERE login_lower = ANY($1::text[])
+`
+
+func (q *Queries) DeleteMissingUsers(ctx context.Context, loginsLower []string) error {
+	_, err := q.db.Exec(ctx, deleteMissingUsers, loginsLower)
+	return err
+}
+
 const deletePullRequestCommits = `-- name: DeletePullRequestCommits :exec
 DELETE FROM github_pull_request_commits WHERE repository_id = $1
 `
@@ -439,6 +501,35 @@ func (q *Queries) DeleteStaleCommitPullRequests(ctx context.Context, arg DeleteS
 		arg.PullRequestNumbers,
 	)
 	return err
+}
+
+const enqueuePendingUsers = `-- name: EnqueuePendingUsers :execrows
+INSERT INTO github_pending_users (collection_id, login_lower, login)
+SELECT DISTINCT ON (lower(l)) $1::bigint, lower(l), l
+FROM unnest($2::text[]) l
+WHERE NOT EXISTS (SELECT 1 FROM github_users u WHERE lower(u.login) = lower(l))
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l)
+        AND m.checked_at > now() - interval '7 days'
+  )
+ORDER BY lower(l), l
+ON CONFLICT (collection_id, login_lower) DO NOTHING
+`
+
+type EnqueuePendingUsersParams struct {
+	CollectionID int64    `json:"collection_id"`
+	Logins       []string `json:"logins"`
+}
+
+// Records unseen non-bot logins into the per-collection deduplicated pending
+// set, skipping accounts already in github_users or recently confirmed missing.
+func (q *Queries) EnqueuePendingUsers(ctx context.Context, arg EnqueuePendingUsersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, enqueuePendingUsers, arg.CollectionID, arg.Logins)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getCommit = `-- name: GetCommit :one
@@ -1258,12 +1349,29 @@ FROM (
     UNION ALL SELECT g.committer_login FROM github_commits g JOIN repository_commits rc ON rc.sha = g.sha WHERE rc.repository_id = $1
 ) l
 WHERE l.login IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM github_users u
+      WHERE lower(u.login) = lower(l.login)
+        AND u.last_mined_at > $2::timestamptz
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l.login)
+        AND m.checked_at > $2::timestamptz
+  )
 ORDER BY 1
 `
 
-// Every account the repository's mined GitHub data refers to.
-func (q *Queries) ListRepositoryLogins(ctx context.Context, repositoryID int64) ([]string, error) {
-	rows, err := q.db.Query(ctx, listRepositoryLogins, repositoryID)
+type ListRepositoryLoginsParams struct {
+	RepositoryID int64     `json:"repository_id"`
+	StaleBefore  time.Time `json:"stale_before"`
+}
+
+// Every account the repository's mined GitHub data refers to that is either
+// unmined or stale (older than stale_before), skipping accounts recently
+// confirmed missing.
+func (q *Queries) ListRepositoryLogins(ctx context.Context, arg ListRepositoryLoginsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRepositoryLogins, arg.RepositoryID, arg.StaleBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -1315,10 +1423,16 @@ const listUnminedLogins = `-- name: ListUnminedLogins :many
 SELECT DISTINCT l::text AS login
 FROM unnest($1::text[]) l
 WHERE NOT EXISTS (SELECT 1 FROM github_users u WHERE lower(u.login) = lower(l))
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l)
+        AND m.checked_at > now() - interval '7 days'
+  )
 ORDER BY 1
 `
 
-// The given logins that have no github_users row yet.
+// The given logins that have no github_users row yet and were not recently
+// confirmed missing.
 func (q *Queries) ListUnminedLogins(ctx context.Context, logins []string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listUnminedLogins, logins)
 	if err != nil {
@@ -1337,6 +1451,17 @@ func (q *Queries) ListUnminedLogins(ctx context.Context, logins []string) ([]str
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneOldPendingUsers = `-- name: PruneOldPendingUsers :exec
+DELETE FROM github_pending_users
+WHERE enqueued_at < now() - interval '24 hours'
+`
+
+// Cleans up stale pending rows left behind by canceled collections.
+func (q *Queries) PruneOldPendingUsers(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, pruneOldPendingUsers)
+	return err
 }
 
 const repositoryDataCounts = `-- name: RepositoryDataCounts :one
@@ -1392,6 +1517,20 @@ func (q *Queries) RepositoryDataCounts(ctx context.Context, repositoryID int64) 
 		&i.ReleaseLastMinedAt,
 	)
 	return i, err
+}
+
+const upsertMissingUsers = `-- name: UpsertMissingUsers :exec
+INSERT INTO github_missing_users (login_lower, checked_at)
+SELECT DISTINCT lower(l), now()
+FROM unnest($1::text[]) l
+ON CONFLICT (login_lower) DO UPDATE SET checked_at = now()
+`
+
+// Records logins that resolved to null / 404 so subsequent batches and runs
+// skip them until the negative-cache TTL expires.
+func (q *Queries) UpsertMissingUsers(ctx context.Context, logins []string) error {
+	_, err := q.db.Exec(ctx, upsertMissingUsers, logins)
+	return err
 }
 
 const upsertRepository = `-- name: UpsertRepository :exec

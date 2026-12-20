@@ -14,9 +14,13 @@ import (
 // connection, so they are kept small enough to stay well under GitHub's
 // 10-second query timeout. A batch that still times out is split in two.
 const (
-	listPageSize         = 100
-	issueBatchSize       = 25
-	pullRequestBatchSize = 10
+	// Adaptive fetch batch bounds: light items pack up to the max batch size;
+	// heavy items are bin-packed by nested connection weight (and mega-PRs are
+	// isolated into size-1 batches upfront instead of paying a 10s timeout).
+	issueBatchSize         = 60
+	issueBatchWeight       = 200
+	pullRequestBatchSize   = 25
+	pullRequestBatchWeight = 150
 	// First page of each nested connection fetched with its parent; the rest
 	// is fetched by FetchConnection jobs.
 	nestedPageSize       = 100
@@ -61,24 +65,30 @@ const queryRepository = `query($owner: String!, $name: String!) {
 
 // queryListIssues lists issue node IDs in creation order, so cursors stay
 // stable while new issues arrive, and a creation window can stop at its end.
-// $since filters on updatedAt.
+// $since filters on updatedAt. The cheap comment count drives adaptive batching.
 const queryListIssues = `query($owner: String!, $name: String!, $cursor: String, $since: DateTime) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}, filterBy: {since: $since}) {
       pageInfo { hasNextPage endCursor }
-      nodes { id createdAt }
+      nodes { id createdAt comments { totalCount } }
     }
   }
 }`
 
 // queryListPullRequests lists pull request node IDs. Pull requests have no
 // "since" filter: incremental runs order by UPDATED_AT DESC and stop at the
-// first one older than since.
+// first one older than since. Cheap nested counts drive adaptive batching.
 const queryListPullRequests = `query($owner: String!, $name: String!, $cursor: String, $field: IssueOrderField!, $direction: OrderDirection!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 100, after: $cursor, orderBy: {field: $field, direction: $direction}) {
       pageInfo { hasNextPage endCursor }
-      nodes { id createdAt updatedAt }
+      nodes {
+        id createdAt updatedAt
+        comments { totalCount }
+        commits { totalCount }
+        reviews { totalCount }
+        reviewThreads { totalCount }
+      }
     }
   }
 }`
@@ -183,14 +193,16 @@ func timelineConnection(events []timelineEvent, size string) string {
 }
 
 // Selections shared by issues and pull requests (the conversation half).
-const conversationFields = `
+const conversationBaseFields = `
   id fullDatabaseId number title state body url locked activeLockReason
   author { __typename login } authorAssociation
   milestone { title number }
   createdAt updatedAt closedAt lastEditedAt
   labels(first: 100) { nodes { name } }
   assignees(first: 100) { nodes { __typename login } }
-  reactionGroups { content reactors { totalCount } }
+  reactionGroups { content reactors { totalCount } }`
+
+const conversationFields = conversationBaseFields + `
   comments(first: NESTED) { totalCount ` + pageInfo + ` nodes { ...commentFields } }`
 
 func withSizes(s string) string {
@@ -212,9 +224,20 @@ var queryFetchIssues = withSizes(`query($ids: [ID!]!, $cursor: String) {
   }
 }` + fragmentComment)
 
-var queryFetchPullRequests = withSizes(`query($ids: [ID!]!, $cursor: String) {
+// queryFetchIssuesLean omits comment nodes when all issues in the batch had 0
+// comments at listing time, while keeping the cheap totalCount scalar so any
+// issue that gained a comment in the meantime is re-fetched with the full query.
+var queryFetchIssuesLean = withSizes(`query($ids: [ID!]!, $cursor: String) {
   nodes(ids: $ids) {
-    ... on PullRequest {` + conversationFields + `
+    ... on Issue {` + conversationBaseFields + `
+      comments { totalCount }
+      stateReason
+      ` + timelineConnection(issueTimelineEvents, "NESTED") + `
+    }
+  }
+}`)
+
+const pullRequestBaseFields = `
       isDraft merged mergedAt mergedBy { __typename login }
       headRefName headRefOid headRepository { nameWithOwner }
       baseRefName baseRefOid
@@ -222,7 +245,11 @@ var queryFetchPullRequests = withSizes(`query($ids: [ID!]!, $cursor: String) {
       changedFiles additions deletions
       reviewDecision mergeStateStatus maintainerCanModify
       reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on Actor { __typename login } ... on Team { combinedSlug } } } }
-      ` + timelineConnection(pullRequestTimelineEvents, "NESTED") + `
+      `
+
+var queryFetchPullRequests = withSizes(`query($ids: [ID!]!, $cursor: String) {
+  nodes(ids: $ids) {
+    ... on PullRequest {` + conversationFields + pullRequestBaseFields + timelineConnection(pullRequestTimelineEvents, "NESTED") + `
       commits(first: NESTED) { totalCount ` + pageInfo + ` nodes { commit { oid } } }
       reviews(first: NESTED) { totalCount ` + pageInfo + ` nodes { ...reviewFields } }
       reviewThreads(first: THREADS) { totalCount ` + pageInfo + `
@@ -231,6 +258,20 @@ var queryFetchPullRequests = withSizes(`query($ids: [ID!]!, $cursor: String) {
     }
   }
 }` + fragmentComment + fragmentReview + fragmentReviewComment)
+
+// queryFetchPullRequestsLean omits comment/review/thread nodes when all PRs in
+// the batch had 0 of each at listing time, while keeping their cheap totalCount
+// scalars so any PR with newly added activity is re-fetched with the full query.
+var queryFetchPullRequestsLean = withSizes(`query($ids: [ID!]!, $cursor: String) {
+  nodes(ids: $ids) {
+    ... on PullRequest {` + conversationBaseFields + `
+      comments { totalCount }` + pullRequestBaseFields + timelineConnection(pullRequestTimelineEvents, "NESTED") + `
+      commits(first: NESTED) { totalCount ` + pageInfo + ` nodes { commit { oid } } }
+      reviews { totalCount }
+      reviewThreads { totalCount }
+    }
+  }
+}`)
 
 const fragmentReleaseAsset = `
 fragment releaseAssetFields on ReleaseAsset {

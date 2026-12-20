@@ -49,10 +49,12 @@ func (ListIssuesArgs) Kind() string                 { return "github.list_issues
 func (ListIssuesArgs) InsertOpts() river.InsertOpts { return insertOpts() }
 
 // FetchIssuesArgs fetches a batch of issues by node ID, with their labels,
-// assignees and the first page of comments and timeline events.
+// assignees and the first page of comments and timeline events. Lean omits
+// comments when the listing reported zero comments for every issue in the batch.
 type FetchIssuesArgs struct {
 	RepositoryID int64    `json:"repository_id"`
 	NodeIDs      []string `json:"node_ids"`
+	Lean         bool     `json:"lean,omitempty"`
 	Users        bool     `json:"users,omitempty"`
 }
 
@@ -76,9 +78,12 @@ func (ListPullRequestsArgs) InsertOpts() river.InsertOpts { return insertOpts() 
 
 // FetchPullRequestsArgs fetches a batch of pull requests by node ID, with the
 // first page of comments, timeline events, commits, reviews and review threads.
+// Lean omits comments, reviews and reviewThreads when the listing reported zero
+// for all three on every PR in the batch.
 type FetchPullRequestsArgs struct {
 	RepositoryID int64    `json:"repository_id"`
 	NodeIDs      []string `json:"node_ids"`
+	Lean         bool     `json:"lean,omitempty"`
 	Users        bool     `json:"users,omitempty"`
 }
 
@@ -191,3 +196,28 @@ type FetchBotArgs struct {
 
 func (FetchBotArgs) Kind() string                 { return "github.fetch_bot" }
 func (FetchBotArgs) InsertOpts() river.InsertOpts { return insertOpts() }
+
+// DrainUsersArgs flushes any remaining partial (< 100) logins accumulated in
+// github_pending_users for CollectionID into FetchUsers jobs once mining
+// settles. ByPeriod (2s) with a 5s ScheduledAt delay ensures concurrent
+// producers deduplicate within a bucket while always committing well before the
+// scheduled drain runs, using River's default valid ByState set.
+type DrainUsersArgs struct {
+	CollectionID int64 `json:"collection_id"`
+}
+
+const (
+	drainUsersPeriod = 2 * time.Second
+	drainUsersDelay  = 5 * time.Second
+)
+
+func (DrainUsersArgs) Kind() string { return "github.drain_users" }
+func (DrainUsersArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue: queue,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: drainUsersPeriod,
+		},
+	}
+}

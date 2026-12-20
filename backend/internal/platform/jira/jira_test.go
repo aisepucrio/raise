@@ -26,6 +26,7 @@ import (
 type fakeLease struct {
 	id          int64
 	reported    []platform.Quota
+	cooldowns   []time.Time
 	invalidated bool
 }
 
@@ -34,6 +35,10 @@ func (l *fakeLease) Credential() platform.Credential {
 }
 func (l *fakeLease) Report(_ context.Context, q platform.Quota) error {
 	l.reported = append(l.reported, q)
+	return nil
+}
+func (l *fakeLease) Cooldown(_ context.Context, until time.Time) error {
+	l.cooldowns = append(l.cooldowns, until)
 	return nil
 }
 func (l *fakeLease) Invalidate(context.Context, string) error { l.invalidated = true; return nil }
@@ -131,9 +136,9 @@ func TestClientRateLimit(t *testing.T) {
 	if len(leaser.leases) != 1 {
 		t.Errorf("tried %d credentials, want only the pinned one", len(leaser.leases))
 	}
-	q := leaser.leases[0].reported
-	if len(q) != 1 || q[0].RequestsRemaining != 0 || time.Until(q[0].ResetsAt) < 25*time.Second {
-		t.Errorf("a rate-limited credential should be reported exhausted until Retry-After: %+v", q)
+	cd := leaser.leases[0].cooldowns
+	if len(cd) != 1 || time.Until(cd[0]) < 25*time.Second {
+		t.Errorf("a rate-limited credential should be cooled down until Retry-After: %+v", cd)
 	}
 }
 
@@ -533,8 +538,9 @@ func TestBatchFansOut(t *testing.T) {
 			t.Errorf("unexpected job %T", a)
 		}
 	}
-	// 250 comments, 1 in the response: pages at 1, 101 and 201.
-	if len(pages) != 3 || pages[0].StartAt != 1 || pages[2].StartAt != 201 || pages[0].Resource != ResourceComments {
+	// 250 comments, 1 in the response: chains the next page starting at 1
+	// (subsequent pages chain off actual returned counts in fetchIssuePageWorker).
+	if len(pages) != 1 || pages[0].StartAt != 1 || pages[0].Resource != ResourceComments {
 		t.Errorf("pages = %+v", pages)
 	}
 	// Only PROJ-42's development field has commits; the other issue's
@@ -589,6 +595,34 @@ func TestHasCommits(t *testing.T) {
 		if got := hasCommits(json.RawMessage(raw)); got != want {
 			t.Errorf("hasCommits(%s) = %v, want %v", raw, got, want)
 		}
+	}
+}
+
+func TestDevStatusInfoCachedSummary(t *testing.T) {
+	fresh := json.RawMessage(`"{repository={count=2}, json={\"cachedValue\":{\"errors\":[],\"summary\":{\"repository\":{\"overall\":{\"count\":2},\"byInstanceType\":{\"github\":{\"count\":2},\"gitlab\":{\"count\":0}}}}},\"isStale\":false}}"`)
+	ok, apps := devStatusInfo(fresh)
+	if !ok || !slices.Equal(apps, []string{"github"}) {
+		t.Errorf("fresh devStatusInfo = (%v, %v), want (true, [github])", ok, apps)
+	}
+
+	stale := json.RawMessage(`"{repository={count=2}, json={\"cachedValue\":{\"errors\":[],\"summary\":{\"repository\":{\"overall\":{\"count\":2},\"byInstanceType\":{\"github\":{\"count\":2}}}}},\"isStale\":true}}"`)
+	ok, apps = devStatusInfo(stale)
+	if !ok || len(apps) != 0 {
+		t.Errorf("stale devStatusInfo = (%v, %v), want (true, nil)", ok, apps)
+	}
+
+	// Missing overall.count with isStale:false must NOT falsely report zero commits.
+	partial := json.RawMessage(`"{repository={count=2}, json={\"cachedValue\":{\"errors\":[],\"summary\":{\"repository\":{}}},\"isStale\":false}}"`)
+	ok, apps = devStatusInfo(partial)
+	if !ok || len(apps) != 0 {
+		t.Errorf("partial devStatusInfo = (%v, %v), want (true, nil)", ok, apps)
+	}
+
+	// Inconsistent byInstanceType sum vs overall.count falls back to live /summary.
+	inconsistent := json.RawMessage(`"{repository={count=3}, json={\"cachedValue\":{\"errors\":[],\"summary\":{\"repository\":{\"overall\":{\"count\":3},\"byInstanceType\":{\"github\":{\"count\":1}}}}},\"isStale\":false}}"`)
+	ok, apps = devStatusInfo(inconsistent)
+	if !ok || len(apps) != 0 {
+		t.Errorf("inconsistent devStatusInfo = (%v, %v), want (true, nil)", ok, apps)
 	}
 }
 

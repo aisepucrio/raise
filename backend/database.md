@@ -239,9 +239,22 @@ for each credential, per bucket.
 | `credential_id` | `bigint` | | → `credentials.id`; part of the primary key |
 | `scope` | `text` | | Rate-limit bucket, e.g. GitHub `core`, `search`, `graphql`; part of the primary key |
 | `request_limit` | `integer` | | Requests allowed per window |
-| `requests_remaining` | `integer` | | Remaining in the current window (decremented optimistically on lease) |
+| `requests_remaining` | `integer` | | Remaining in the current window (decremented optimistically on lease; reconciled monotonically within the same `resets_at` window) |
 | `resets_at` | `timestamptz` | | When the window resets |
 | `observed_at` | `timestamptz` | | When these values were last reported by the platform |
+
+### `credential_cooldowns` ✅
+
+Migration: `00002_credentials.sql`. Shared per-account cooldowns scoped by
+`(platform, scope, account_key)` (GitHub secondary rate limits, Stack Overflow
+throttle violations, Jira per-site 429 backoffs).
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `platform` | `text` | | Part of the primary key |
+| `scope` | `text` | | Rate-limit bucket (e.g. `graphql`, `api`, Jira site host); part of the primary key |
+| `account_key` | `text` | | Trimmed lower-case authenticated identity from `last_test_result`, or `cred:<id>` fallback; part of the primary key |
+| `cooldown_until` | `timestamptz` | | When the account may be leased again in this scope |
 
 ---
 
@@ -737,6 +750,30 @@ for imported authors).
 | `raw_payload` | `jsonb` | | GraphQL node (includes `bio`, `twitterUsername`, `pronouns`, `isHireable`; organizations: `description`, `isVerified`), or the REST response for bots |
 | `first_mined_at`, `last_mined_at` | `timestamptz` | | |
 
+### `github_pending_users` ✅
+
+Migration: `00005_github.sql`. Per-collection deduplicated queue of non-bot
+logins awaiting profile lookup, claimed atomically in 100-account batches by
+`github.fetch_users` and flushed when idle by `github.drain_users`.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `collection_id` | `bigint` | | Owning collection ID (`0` outside a collection); part of the primary key |
+| `login_lower` | `text` | | `lower(login)`; part of the primary key |
+| `login` | `text` | | Original login spelling |
+| `enqueued_at` | `timestamptz` | | When first queued |
+
+### `github_missing_users` ✅
+
+Migration: `00005_github.sql`. Negative cache (7-day TTL) for logins that
+resolved to `null` or `404` (deleted/renamed accounts, mannequins, removed
+bots), preventing repeated lookups across batches and runs.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `login_lower` | `text` | | Primary key (`lower(login)`) |
+| `checked_at` | `timestamptz` | | When the login was last confirmed missing |
+
 ---
 
 ## GitLab
@@ -1111,7 +1148,20 @@ rest (it only updates an existing row). A `NULL` `stackoverflow_created_at` mean
 | `gold_badge_count`, `silver_badge_count`, `bronze_badge_count` | `integer` | ✓ | Profile only |
 | `is_employee` | `boolean` | ✓ | Profile only |
 | `stackoverflow_created_at`, `stackoverflow_last_accessed_at`, `stackoverflow_last_modified_at` | `timestamptz` | ✓ | Profile only |
+| `profile_checked_at` | `timestamptz` | ✓ | When a full profile lookup was last attempted (7-day negative cache for deleted users) |
 | `raw_payload`, `first_mined_at`, `last_mined_at` | | | `raw_payload` is the profile, or the latest card until the profile is fetched |
+
+### `stackoverflow_pending_users` ✅
+
+Migration: `00007_stackoverflow.sql`. Per-collection deduplicated queue of user
+IDs awaiting full profile lookup, claimed atomically in 100-user batches and
+flushed when idle by `stackoverflow.drain_users`.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `collection_id` | `bigint` | | Owning collection ID (`0` outside a collection); part of the primary key |
+| `stackoverflow_id` | `bigint` | | Part of the primary key |
+| `enqueued_at` | `timestamptz` | | When first queued |
 
 ---
 

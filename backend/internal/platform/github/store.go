@@ -925,13 +925,22 @@ type restUser struct {
 // is aliased u<i>. Logins that don't resolve (renamed or deleted accounts,
 // mannequins) are skipped.
 func usersFrom(data map[string]json.RawMessage, logins []string) ([]sqlc.UpsertUserParams, error) {
+	rows, _, err := usersFromWithMissing(data, logins)
+	return rows, err
+}
+
+// usersFromWithMissing maps a queryFetchUsers response and also returns the
+// logins that resolved to null so they can be negative-cached.
+func usersFromWithMissing(data map[string]json.RawMessage, logins []string) ([]sqlc.UpsertUserParams, []string, error) {
 	var rows []sqlc.UpsertUserParams
+	var missing []string
 	for i, l := range logins {
 		var n *node[gqlOwner]
 		if err := json.Unmarshal(data["u"+strconv.Itoa(i)], &n); err != nil {
-			return nil, fmt.Errorf("decode account %s: %w", l, err)
+			return nil, nil, fmt.Errorf("decode account %s: %w", l, err)
 		}
 		if n == nil || n.V.DatabaseID == nil {
+			missing = append(missing, l)
 			continue
 		}
 		v := n.V
@@ -950,7 +959,7 @@ func usersFrom(data map[string]json.RawMessage, logins []string) ([]sqlc.UpsertU
 		}
 		rows = append(rows, row)
 	}
-	return rows, nil
+	return rows, missing, nil
 }
 
 // botRow maps a bot looked up by login. The row keeps that login, which is
@@ -968,16 +977,32 @@ func botRow(login string, u node[restUser]) sqlc.UpsertUserParams {
 }
 
 // writeUsers stores profiles, first taking their logins away from any stale
-// row of another account (see DeleteUserLoginConflicts).
+// row of another account (see DeleteUserLoginConflicts), and clears any
+// negative-cache entries for the resolved logins.
 func writeUsers(ctx context.Context, q *sqlc.Queries, rows []sqlc.UpsertUserParams) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	conflicts := make([]sqlc.DeleteUserLoginConflictsParams, len(rows))
+	resolvedLower := make([]string, len(rows))
 	for i, r := range rows {
 		conflicts[i] = sqlc.DeleteUserLoginConflictsParams{Login: r.Login, GithubID: r.GithubID}
+		resolvedLower[i] = strings.ToLower(r.Login)
 	}
 	if err := execBatch(ctx, q.DeleteUserLoginConflicts, conflicts); err != nil {
 		return err
 	}
-	return execBatch(ctx, q.UpsertUser, rows)
+	if err := execBatch(ctx, q.UpsertUser, rows); err != nil {
+		return err
+	}
+	return q.DeleteMissingUsers(ctx, resolvedLower)
+}
+
+func drainUsersJob(collectionID int64) river.InsertManyParams {
+	args := DrainUsersArgs{CollectionID: collectionID}
+	opts := args.InsertOpts()
+	opts.ScheduledAt = time.Now().Add(drainUsersDelay)
+	return river.InsertManyParams{Args: args, InsertOpts: &opts}
 }
 
 // userJobs fetches the given logins: users and organizations in FetchUsers
@@ -998,16 +1023,62 @@ func userJobs(logins []string) []river.InsertManyParams {
 	return jobs
 }
 
-// unminedUserJobs returns userJobs for the logins without a github_users row.
-// Concurrent batches can enqueue the same login before either is fetched;
-// the upserts converge, at the cost of a repeated lookup.
-func unminedUserJobs(ctx context.Context, q *sqlc.Queries, logins []string) ([]river.InsertManyParams, error) {
+// unminedUserJobs records unseen logins in the per-collection deduplicated
+// github_pending_users queue, immediately claims full 100-account batches as
+// FetchUsers jobs, and schedules a DrainUsers job whenever any partial
+// remainder exists (even if added == 0, so pending rows are never stranded).
+// Bots bypass the 100-item queue because each requires its own REST request.
+func unminedUserJobs(ctx context.Context, q *sqlc.Queries, collectionID int64, logins []string) ([]river.InsertManyParams, error) {
 	if len(logins) == 0 {
 		return nil, nil
 	}
-	missing, err := q.ListUnminedLogins(ctx, logins)
+	var accounts, bots []string
+	for _, l := range logins {
+		if strings.HasSuffix(l, botSuffix) {
+			bots = append(bots, l)
+		} else {
+			accounts = append(accounts, l)
+		}
+	}
+	var jobs []river.InsertManyParams
+	if len(bots) > 0 {
+		missingBots, err := q.ListUnminedLogins(ctx, bots)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range missingBots {
+			jobs = append(jobs, jobkit.Job(FetchBotArgs{Login: b}))
+		}
+	}
+	if len(accounts) == 0 {
+		return jobs, nil
+	}
+	if _, err := q.EnqueuePendingUsers(ctx, sqlc.EnqueuePendingUsersParams{
+		CollectionID: collectionID,
+		Logins:       accounts,
+	}); err != nil {
+		return nil, err
+	}
+	pending, err := q.CountPendingUsers(ctx, collectionID)
 	if err != nil {
 		return nil, err
 	}
-	return userJobs(missing), nil
+	for pending >= userBatchSize {
+		claimed, err := q.ClaimPendingUsers(ctx, sqlc.ClaimPendingUsersParams{
+			CollectionID: collectionID,
+			BatchLimit:   userBatchSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(claimed) == 0 {
+			break
+		}
+		jobs = append(jobs, jobkit.Job(FetchUsersArgs{Logins: claimed}))
+		pending -= int64(len(claimed))
+	}
+	if pending > 0 {
+		jobs = append(jobs, drainUsersJob(collectionID))
+	}
+	return jobs, nil
 }

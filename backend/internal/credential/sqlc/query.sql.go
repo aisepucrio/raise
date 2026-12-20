@@ -13,7 +13,7 @@ import (
 
 const consumeQuota = `-- name: ConsumeQuota :exec
 UPDATE credential_quotas SET requests_remaining = requests_remaining - 1
-WHERE credential_id = $1 AND scope = $2 AND requests_remaining > 0 AND resets_at > now()
+WHERE credential_id = $1 AND scope = $2 AND requests_remaining > 1 AND resets_at > now()
 `
 
 type ConsumeQuotaParams struct {
@@ -21,28 +21,42 @@ type ConsumeQuotaParams struct {
 	Scope        string `json:"scope"`
 }
 
-// Optimistic local decrement; the next API response overwrites it with the real value.
+// Optimistic local decrement; stops at 1 so only an authoritative API response
+// marks a credential exhausted at 0.
 func (q *Queries) ConsumeQuota(ctx context.Context, arg ConsumeQuotaParams) error {
 	_, err := q.db.Exec(ctx, consumeQuota, arg.CredentialID, arg.Scope)
 	return err
 }
 
 const exhaustedUntil = `-- name: ExhaustedUntil :one
-SELECT resets_at FROM credential_quotas
-WHERE credential_id = $1 AND scope = $2 AND requests_remaining <= 0 AND resets_at > now()
+SELECT available_at::timestamptz FROM (
+    SELECT GREATEST(
+        CASE WHEN q.requests_remaining <= 0 AND q.resets_at > now() THEN q.resets_at END,
+        CASE WHEN cd.cooldown_until > now() THEN cd.cooldown_until END
+    ) AS available_at
+    FROM credentials c
+    LEFT JOIN credential_quotas q ON q.credential_id = c.id AND q.scope = $1
+    LEFT JOIN credential_cooldowns cd
+           ON cd.platform = c.platform
+          AND cd.scope = $1
+          AND cd.account_key = COALESCE(NULLIF(lower(btrim(c.last_test_result->>'identity')), ''), 'cred:' || c.id::text)
+    WHERE c.id = $2
+) t
+WHERE available_at IS NOT NULL
 `
 
 type ExhaustedUntilParams struct {
-	CredentialID int64  `json:"credential_id"`
 	Scope        string `json:"scope"`
+	CredentialID int64  `json:"credential_id"`
 }
 
-// When the credential's quota in scope resets, if it is exhausted now.
+// When the credential becomes available again in scope, if it is currently
+// exhausted or its account is in cooldown.
 func (q *Queries) ExhaustedUntil(ctx context.Context, arg ExhaustedUntilParams) (time.Time, error) {
-	row := q.db.QueryRow(ctx, exhaustedUntil, arg.CredentialID, arg.Scope)
-	var resets_at time.Time
-	err := row.Scan(&resets_at)
-	return resets_at, err
+	row := q.db.QueryRow(ctx, exhaustedUntil, arg.Scope, arg.CredentialID)
+	var available_at time.Time
+	err := row.Scan(&available_at)
+	return available_at, err
 }
 
 const getActiveCredential = `-- name: GetActiveCredential :one
@@ -249,34 +263,52 @@ func (q *Queries) MarkCredentialInvalid(ctx context.Context, arg MarkCredentialI
 }
 
 const nextQuotaReset = `-- name: NextQuotaReset :one
-SELECT q.resets_at FROM credential_quotas q
-JOIN credentials c ON c.id = q.credential_id
-WHERE c.platform = $1 AND q.scope = $2
-  AND c.status = 'active' AND c.deleted_at IS NULL
-  AND q.resets_at > now()
-ORDER BY q.resets_at
+SELECT available_at::timestamptz FROM (
+    SELECT GREATEST(
+        CASE WHEN q.requests_remaining <= 0 AND q.resets_at > now() THEN q.resets_at END,
+        CASE WHEN cd.cooldown_until > now() THEN cd.cooldown_until END
+    ) AS available_at
+    FROM credentials c
+    LEFT JOIN credential_quotas q ON q.credential_id = c.id AND q.scope = $1
+    LEFT JOIN credential_cooldowns cd
+           ON cd.platform = c.platform
+          AND cd.scope = $1
+          AND cd.account_key = COALESCE(NULLIF(lower(btrim(c.last_test_result->>'identity')), ''), 'cred:' || c.id::text)
+    WHERE c.platform = $2
+      AND c.status = 'active'
+      AND c.deleted_at IS NULL
+) t
+WHERE available_at IS NOT NULL
+ORDER BY available_at
 LIMIT 1
 `
 
 type NextQuotaResetParams struct {
-	Platform string `json:"platform"`
 	Scope    string `json:"scope"`
+	Platform string `json:"platform"`
 }
 
+// Earliest time any active credential for platform/scope becomes available
+// again, considering both primary quota exhaustion and account cooldowns.
 func (q *Queries) NextQuotaReset(ctx context.Context, arg NextQuotaResetParams) (time.Time, error) {
-	row := q.db.QueryRow(ctx, nextQuotaReset, arg.Platform, arg.Scope)
-	var resets_at time.Time
-	err := row.Scan(&resets_at)
-	return resets_at, err
+	row := q.db.QueryRow(ctx, nextQuotaReset, arg.Scope, arg.Platform)
+	var available_at time.Time
+	err := row.Scan(&available_at)
+	return available_at, err
 }
 
 const pickCredential = `-- name: PickCredential :one
 SELECT c.id, c.platform, c.kind, c.label, c.public_fields, c.secret_hints, c.secret_ciphertext, c.secret_nonce, c.encryption_key_version, c.status, c.last_tested_at, c.last_test_result, c.created_by, c.created_at, c.deleted_at FROM credentials c
 LEFT JOIN credential_quotas q ON q.credential_id = c.id AND q.scope = $1
+LEFT JOIN credential_cooldowns cd
+       ON cd.platform = c.platform
+      AND cd.scope = $1
+      AND cd.account_key = COALESCE(NULLIF(lower(btrim(c.last_test_result->>'identity')), ''), 'cred:' || c.id::text)
 WHERE c.platform = $2
   AND c.status = 'active'
   AND c.deleted_at IS NULL
   AND (q.credential_id IS NULL OR q.requests_remaining > 0 OR q.resets_at <= now())
+  AND (cd.cooldown_until IS NULL OR cd.cooldown_until <= now())
 ORDER BY CASE WHEN q.credential_id IS NULL OR q.resets_at <= now() THEN 2147483647 ELSE q.requests_remaining END DESC,
          random()
 LIMIT 1
@@ -287,9 +319,10 @@ type PickCredentialParams struct {
 	Platform string `json:"platform"`
 }
 
-// The active credential with the most remaining quota in the given scope.
-// Credentials without known quota (never used) or whose window has reset are
-// preferred; random() spreads load between equally good candidates.
+// The active credential with the most remaining quota in the given scope,
+// skipping accounts currently in cooldown. Credentials without known quota
+// (never used) or whose window has reset are preferred; random() spreads load
+// between equally good candidates.
 func (q *Queries) PickCredential(ctx context.Context, arg PickCredentialParams) (Credential, error) {
 	row := q.db.QueryRow(ctx, pickCredential, arg.Scope, arg.Platform)
 	var i Credential
@@ -361,14 +394,45 @@ func (q *Queries) SoftDeleteCredential(ctx context.Context, id int64) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const upsertCooldown = `-- name: UpsertCooldown :exec
+INSERT INTO credential_cooldowns (platform, scope, account_key, cooldown_until)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (platform, scope, account_key) DO UPDATE SET
+    cooldown_until = GREATEST(credential_cooldowns.cooldown_until, EXCLUDED.cooldown_until)
+`
+
+type UpsertCooldownParams struct {
+	Platform      string    `json:"platform"`
+	Scope         string    `json:"scope"`
+	AccountKey    string    `json:"account_key"`
+	CooldownUntil time.Time `json:"cooldown_until"`
+}
+
+func (q *Queries) UpsertCooldown(ctx context.Context, arg UpsertCooldownParams) error {
+	_, err := q.db.Exec(ctx, upsertCooldown,
+		arg.Platform,
+		arg.Scope,
+		arg.AccountKey,
+		arg.CooldownUntil,
+	)
+	return err
+}
+
 const upsertQuota = `-- name: UpsertQuota :exec
 INSERT INTO credential_quotas (credential_id, scope, request_limit, requests_remaining, resets_at, observed_at)
 VALUES ($1, $2, $3, $4, $5, now())
 ON CONFLICT (credential_id, scope) DO UPDATE SET
-    request_limit      = EXCLUDED.request_limit,
-    requests_remaining = EXCLUDED.requests_remaining,
-    resets_at          = EXCLUDED.resets_at,
-    observed_at        = now()
+    request_limit = CASE
+        WHEN EXCLUDED.resets_at >= credential_quotas.resets_at THEN EXCLUDED.request_limit
+        ELSE credential_quotas.request_limit
+    END,
+    requests_remaining = CASE
+        WHEN EXCLUDED.resets_at > credential_quotas.resets_at THEN EXCLUDED.requests_remaining
+        WHEN EXCLUDED.resets_at = credential_quotas.resets_at THEN LEAST(credential_quotas.requests_remaining, EXCLUDED.requests_remaining)
+        ELSE credential_quotas.requests_remaining
+    END,
+    resets_at   = GREATEST(credential_quotas.resets_at, EXCLUDED.resets_at),
+    observed_at = now()
 `
 
 type UpsertQuotaParams struct {
@@ -379,6 +443,8 @@ type UpsertQuotaParams struct {
 	ResetsAt          time.Time `json:"resets_at"`
 }
 
+// Monotonic within the same resets_at window so slow out-of-order responses
+// never overwrite a fresher, lower remaining count with a stale higher value.
 func (q *Queries) UpsertQuota(ctx context.Context, arg UpsertQuotaParams) error {
 	_, err := q.db.Exec(ctx, upsertQuota,
 		arg.CredentialID,

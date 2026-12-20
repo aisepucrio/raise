@@ -64,6 +64,7 @@ func (p *Platform) RegisterWorkers(w *river.Workers) {
 	river.AddWorker(w, &planTagWorker{p: p})
 	river.AddWorker(w, &listQuestionsWorker{p: p})
 	river.AddWorker(w, &fetchUsersWorker{p: p})
+	river.AddWorker(w, &drainUsersWorker{p: p})
 }
 
 // CollectParams are the params of a Stack Overflow collection: the

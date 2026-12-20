@@ -64,7 +64,7 @@ func New(deps platform.Deps, cfg Config, enrichers ...Enricher) *Platform {
 		cfg:       cfg,
 		deps:      deps,
 		q:         sqlc.New(deps.DB),
-		mirrors:   NewMirrors(cfg.MirrorDir, cfg.GitBinary, deps.DB),
+		mirrors:   NewMirrors(cfg.MirrorDir, cfg.GitBinary),
 		enrichers: map[platform.ID]Enricher{},
 		order:     enrichers,
 	}

@@ -21,8 +21,9 @@ import (
 
 const (
 	// listPageSize is the IDs per search page. Jira returns up to 5,000
-	// when only a few fields are requested.
-	listPageSize = 1000
+	// when only a few fields are requested (and safely uses nextPageToken if
+	// it ever clamps the page size).
+	listPageSize = 5000
 	// fetchBatchSize is the issues per bulk fetch: Jira's maximum with all
 	// fields.
 	fetchBatchSize = 100
@@ -84,8 +85,8 @@ func (w *planProjectWorker) Work(ctx context.Context, job *river.Job[PlanProject
 	}
 	a.CredentialID = cred
 
-	var fields []restField
-	if err := w.p.client.mustGet(ctx, a.Site, "/rest/api/3/field", &fields); err != nil {
+	fields, err := w.p.siteFields(ctx, a.Site)
+	if err != nil {
 		return err
 	}
 
@@ -111,9 +112,17 @@ func (w *planProjectWorker) Work(ctx context.Context, job *river.Job[PlanProject
 		if a.CreatedSince != nil && a.CreatedSince.After(start) {
 			start = *a.CreatedSince
 		}
-		for _, win := range listWindows(start, a.CreatedUntil, time.Now()) {
+		var windows []window
+		if a.Since != nil {
+			// Incremental runs are sparse: use a single listing window instead
+			// of firing one job per historical year.
+			windows = []window{{Start: start, End: a.CreatedUntil}}
+		} else {
+			windows = listWindows(start, a.CreatedUntil, time.Now())
+		}
+		for _, win := range windows {
 			jobs = append(jobs, jobkit.Job(ListIssuesArgs{
-				Site: a.Site, Fields: customFields(fields), Project: a.Project, IssueTypes: a.IssueTypes,
+				Site: a.Site, Fields: fields, Project: a.Project, IssueTypes: a.IssueTypes,
 				CreatedSince: win.Start, CreatedUntil: win.End, Since: a.Since, Commits: a.Commits,
 			}))
 		}
@@ -251,6 +260,10 @@ func issueJQL(project string, types []string, createdSince, createdUntil, since 
 type listIssuesWorker struct {
 	river.WorkerDefaults[ListIssuesArgs]
 	p *Platform
+}
+
+func (w *listIssuesWorker) Timeout(*river.Job[ListIssuesArgs]) time.Duration {
+	return 3 * time.Minute
 }
 
 func (w *listIssuesWorker) Work(ctx context.Context, job *river.Job[ListIssuesArgs]) error {
@@ -401,7 +414,13 @@ func (w *fetchIssuePageWorker) Work(ctx context.Context, job *river.Job[FetchIss
 	b := newBatch(a.Site, Fields{}, false)
 	b.addComments(a.IssueID, res.Comments)
 	b.addWorklogs(a.IssueID, res.Worklogs)
-	return w.p.write(ctx, job.JobRow, b, nil)
+	var jobs []river.InsertManyParams
+	if next := res.next(); next < res.Total && next > a.StartAt {
+		nextArgs := a
+		nextArgs.StartAt = next
+		jobs = append(jobs, jobkit.Job(nextArgs))
+	}
+	return w.p.write(ctx, job.JobRow, b, jobs)
 }
 
 type fetchIssueCommitsWorker struct {
@@ -437,29 +456,60 @@ type devDetail struct {
 func (w *fetchIssueCommitsWorker) Work(ctx context.Context, job *river.Job[FetchIssueCommitsArgs]) error {
 	a := job.Args
 	issue := url.QueryEscape(a.IssueID)
-	var sum devSummary
-	found, err := w.p.client.Get(ctx, a.CredentialID, a.SiteURL, "/rest/dev-status/latest/issue/summary?issueId="+issue, &sum)
-	if err != nil || !found {
-		return err // a deleted issue is skipped
-	}
-	var details []devDetail
-	keys := make([]string, 0, len(sum.Summary.Repository.ByInstanceType))
-	for k := range sum.Summary.Repository.ByInstanceType {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		if sum.Summary.Repository.ByInstanceType[k].Count == 0 {
-			continue
+
+	fetchDetails := func(keys []string, tolerateNotFound bool) ([]devDetail, bool, error) {
+		var details []devDetail
+		for _, k := range keys {
+			var d devDetail
+			path := "/rest/dev-status/latest/issue/detail?dataType=repository&issueId=" + issue + "&applicationType=" + url.QueryEscape(k)
+			if tolerateNotFound {
+				found, err := w.p.client.Get(ctx, a.CredentialID, a.SiteURL, path, &d)
+				if err != nil {
+					return nil, false, err
+				}
+				if !found {
+					return nil, false, nil // deleted issue
+				}
+			} else {
+				if err := w.p.client.mustGet(ctx, a.Site, path, &d); err != nil {
+					return nil, false, err
+				}
+			}
+			details = append(details, d)
 		}
-		var d devDetail
-		path := "/rest/dev-status/latest/issue/detail?dataType=repository&issueId=" + issue + "&applicationType=" + url.QueryEscape(k)
-		if err := w.p.client.mustGet(ctx, a.Site, path, &d); err != nil {
+		return details, true, nil
+	}
+
+	var shas, repos []string
+	if len(a.ApplicationTypes) > 0 {
+		details, found, err := fetchDetails(a.ApplicationTypes, true)
+		if err != nil || !found {
 			return err
 		}
-		details = append(details, d)
+		shas, repos = issueCommits(details)
 	}
-	shas, repos := issueCommits(details)
+	// Fall back to live /summary whenever ApplicationTypes was absent or when
+	// cached applicationType keys yielded zero commits (e.g. casing/alias
+	// mismatch), so cached keys can never wipe stored commits.
+	if len(shas) == 0 {
+		var sum devSummary
+		found, err := w.p.client.Get(ctx, a.CredentialID, a.SiteURL, "/rest/dev-status/latest/issue/summary?issueId="+issue, &sum)
+		if err != nil || !found {
+			return err // a deleted issue is skipped
+		}
+		keys := make([]string, 0, len(sum.Summary.Repository.ByInstanceType))
+		for k, v := range sum.Summary.Repository.ByInstanceType {
+			if v.Count > 0 {
+				keys = append(keys, k)
+			}
+		}
+		slices.Sort(keys)
+		details, _, err := fetchDetails(keys, false)
+		if err != nil {
+			return err
+		}
+		shas, repos = issueCommits(details)
+	}
 	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
 		return w.p.q.WithTx(tx).ReplaceIssueCommits(ctx, sqlc.ReplaceIssueCommitsParams{
 			SiteID: a.SiteID, IssueJiraID: a.IssueID, Shas: shas, RepositoryURLs: repos,

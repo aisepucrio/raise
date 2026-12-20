@@ -56,15 +56,61 @@ UPDATE stackoverflow_users SET
     stackoverflow_created_at       = $20,
     stackoverflow_last_accessed_at = $21,
     stackoverflow_last_modified_at = $22,
+    profile_checked_at             = now(),
     raw_payload                    = $23,
     last_mined_at                  = now()
 WHERE stackoverflow_id = $1;
 
 -- name: UsersWithoutProfile :many
--- Of ids, the users whose full profile hasn't been fetched.
+-- Of ids, the users whose full profile hasn't been fetched and wasn't
+-- recently checked (negative cache for deleted users).
 SELECT stackoverflow_id FROM stackoverflow_users
-WHERE stackoverflow_id = ANY(@ids::bigint[]) AND stackoverflow_created_at IS NULL
+WHERE stackoverflow_id = ANY(@ids::bigint[])
+  AND stackoverflow_created_at IS NULL
+  AND (profile_checked_at IS NULL OR profile_checked_at <= now() - interval '7 days')
 ORDER BY stackoverflow_id;
+
+-- name: EnqueuePendingUsers :execrows
+-- Records unseen user IDs without a profile into the per-collection
+-- deduplicated pending queue in ID order (avoiding lock-order deadlocks),
+-- skipping users recently checked (7-day negative cache).
+INSERT INTO stackoverflow_pending_users (collection_id, stackoverflow_id)
+SELECT sqlc.arg(collection_id)::bigint, u.stackoverflow_id
+FROM stackoverflow_users u
+WHERE u.stackoverflow_id = ANY(@ids::bigint[])
+  AND u.stackoverflow_created_at IS NULL
+  AND (u.profile_checked_at IS NULL OR u.profile_checked_at <= now() - interval '7 days')
+ORDER BY u.stackoverflow_id
+ON CONFLICT (collection_id, stackoverflow_id) DO NOTHING;
+
+-- name: CountPendingUsers :one
+SELECT count(*) FROM stackoverflow_pending_users
+WHERE collection_id = sqlc.arg(collection_id);
+
+-- name: ClaimPendingUsers :many
+-- Atomically claims up to batch_limit pending user IDs for a collection's
+-- FetchUsers job.
+DELETE FROM stackoverflow_pending_users p
+WHERE p.collection_id = sqlc.arg(collection_id)
+  AND p.stackoverflow_id IN (
+      SELECT s.stackoverflow_id FROM stackoverflow_pending_users s
+      WHERE s.collection_id = sqlc.arg(collection_id)
+      ORDER BY s.enqueued_at, s.stackoverflow_id
+      FOR UPDATE SKIP LOCKED
+      LIMIT sqlc.arg(batch_limit)::integer
+  )
+RETURNING p.stackoverflow_id;
+
+-- name: PruneOldPendingUsers :exec
+-- Cleans up stale pending rows left behind by canceled collections.
+DELETE FROM stackoverflow_pending_users
+WHERE enqueued_at < now() - interval '24 hours';
+
+-- name: MarkUsersProfileChecked :exec
+-- Records that a profile lookup was attempted (negative cache for deleted users).
+UPDATE stackoverflow_users
+SET profile_checked_at = now()
+WHERE stackoverflow_id = ANY(@ids::bigint[]);
 
 -- name: UpsertQuestion :batchone
 -- last_mined_at is when the snapshot was requested. A snapshot replaces the

@@ -267,7 +267,26 @@ CREATE TABLE github_users (
 -- GitHub logins are case-insensitive.
 CREATE UNIQUE INDEX github_users_login_key ON github_users (lower(login));
 
+-- Deduplicated per-collection queue of non-bot GitHub logins awaiting profile
+-- lookup, drained in full 100-account batches by github.drain_users.
+CREATE TABLE github_pending_users (
+    collection_id bigint      NOT NULL,
+    login_lower   text        NOT NULL,
+    login         text        NOT NULL,
+    enqueued_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (collection_id, login_lower)
+);
+
+-- Negative cache for logins that resolved to null (deleted/renamed accounts or
+-- mannequins) or 404 bots, preventing repeated lookups within the TTL.
+CREATE TABLE github_missing_users (
+    login_lower text        PRIMARY KEY,
+    checked_at  timestamptz NOT NULL DEFAULT now()
+);
+
 -- +goose Down
+DROP TABLE github_missing_users;
+DROP TABLE github_pending_users;
 DROP TABLE github_users;
 DROP TABLE github_release_assets;
 DROP TABLE github_releases;

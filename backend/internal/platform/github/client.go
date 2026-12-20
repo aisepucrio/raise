@@ -116,13 +116,15 @@ func (c *Client) query(ctx context.Context, lease platform.Lease, body []byte, o
 	}
 	req.Header.Set("Content-Type", "application/json")
 	setHeaders(req, lease.Credential().Field("token"))
+	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
+		jobkit.RecordAPICall(ctx, time.Since(start), 0, false)
 		return err
 	}
 	defer resp.Body.Close()
 
-	exhausted, err := checkCredential(ctx, lease, resp, ScopeGraphQL)
+	exhausted, err := checkCredential(ctx, lease, resp, ScopeGraphQL, time.Since(start))
 	if err != nil {
 		return err
 	}
@@ -142,7 +144,7 @@ func (c *Client) query(ctx context.Context, lease platform.Lease, body []byte, o
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		return fmt.Errorf("decode GraphQL response: %w", err)
 	}
-	if err := classifyErrors(envelope.Errors, exhausted, resp.Header, credID); err != nil {
+	if err := classifyErrors(ctx, lease, envelope.Errors, exhausted, resp.Header, credID); err != nil {
 		return err
 	}
 	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
@@ -157,8 +159,9 @@ func (c *Client) query(ctx context.Context, lease platform.Lease, body []byte, o
 // checkCredential reports the response's quota to the lease and handles the
 // statuses GraphQL and REST share: a rejected credential, an exhausted one
 // and secondary rate limits. It returns whether the credential is exhausted.
-func checkCredential(ctx context.Context, lease platform.Lease, resp *http.Response, scope string) (bool, error) {
+func checkCredential(ctx context.Context, lease platform.Lease, resp *http.Response, scope string, elapsed time.Duration) (bool, error) {
 	quota, hasQuota := parseQuota(resp.Header, scope)
+	jobkit.RecordAPICall(ctx, elapsed, quota.RequestsRemaining, hasQuota)
 	if hasQuota {
 		_ = lease.Report(ctx, quota)
 	}
@@ -172,7 +175,8 @@ func checkCredential(ctx context.Context, lease platform.Lease, resp *http.Respo
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if rl := secondaryLimit(resp.Header, msg); rl != nil {
-			return exhausted, rl
+			_ = lease.Cooldown(ctx, rl.ResetAt)
+			return exhausted, fmt.Errorf("credential %d secondary limit: %w: %w", credID, errRetryCredential, rl)
 		}
 		if exhausted {
 			return exhausted, fmt.Errorf("credential %d exhausted: %w", credID, errRetryCredential)
@@ -201,12 +205,14 @@ func (c *Client) Get(ctx context.Context, path string, out any) (bool, error) {
 }
 
 func (c *Client) get(ctx context.Context, lease platform.Lease, path string, out any) (bool, error) {
+	start := time.Now()
 	resp, err := c.rest(ctx, lease.Credential().Field("token"), path)
 	if err != nil {
+		jobkit.RecordAPICall(ctx, time.Since(start), 0, false)
 		return false, err
 	}
 	defer resp.Body.Close()
-	if _, err := checkCredential(ctx, lease, resp, ScopeCore); err != nil {
+	if _, err := checkCredential(ctx, lease, resp, ScopeCore, time.Since(start)); err != nil {
 		return false, err
 	}
 	switch {
@@ -221,7 +227,7 @@ func (c *Client) get(ctx context.Context, lease platform.Lease, path string, out
 	return true, nil
 }
 
-func classifyErrors(errs []gqlError, exhausted bool, h http.Header, credID int64) error {
+func classifyErrors(ctx context.Context, lease platform.Lease, errs []gqlError, exhausted bool, h http.Header, credID int64) error {
 	var fatal []gqlError
 	for _, e := range errs {
 		switch {
@@ -230,7 +236,8 @@ func classifyErrors(errs []gqlError, exhausted bool, h http.Header, credID int64
 				return fmt.Errorf("credential %d exhausted: %w", credID, errRetryCredential)
 			}
 			if rl := secondaryLimit(h, []byte("secondary rate limit")); rl != nil {
-				return rl
+				_ = lease.Cooldown(ctx, rl.ResetAt)
+				return fmt.Errorf("credential %d secondary limit: %w: %w", credID, errRetryCredential, rl)
 			}
 		case e.Type == "NOT_FOUND" && len(e.Path) > 0:
 			// Partial result: the field is null.

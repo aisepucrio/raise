@@ -56,3 +56,28 @@ type FetchUsersArgs struct {
 
 func (FetchUsersArgs) Kind() string                 { return "stackoverflow.fetch_users" }
 func (FetchUsersArgs) InsertOpts() river.InsertOpts { return insertOpts() }
+
+// DrainUsersArgs flushes any remaining partial (< 100) user IDs accumulated in
+// stackoverflow_pending_users for CollectionID into FetchUsers jobs once
+// mining settles. ByPeriod (2s) with a 5s ScheduledAt delay ensures concurrent
+// producers deduplicate within a bucket while always committing well before the
+// scheduled drain runs, using River's default valid ByState set.
+type DrainUsersArgs struct {
+	CollectionID int64 `json:"collection_id"`
+}
+
+const (
+	drainUsersPeriod = 2 * time.Second
+	drainUsersDelay  = 5 * time.Second
+)
+
+func (DrainUsersArgs) Kind() string { return "stackoverflow.drain_users" }
+func (DrainUsersArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue: queue,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:   true,
+			ByPeriod: drainUsersPeriod,
+		},
+	}
+}

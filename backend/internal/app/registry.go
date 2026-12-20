@@ -19,10 +19,11 @@ import (
 // buildRegistry constructs every platform. Forges are built first and handed
 // to git as enrichers; adding a platform means adding it here.
 func buildRegistry(cfg Config, pool *pgxpool.Pool, keys *credential.Keyring, logger *slog.Logger) (*platform.Registry, error) {
+	transport := newHTTPTransport()
 	deps := platform.Deps{
 		DB:          pool,
 		Credentials: credential.NewPool(pool, keys),
-		HTTP:        &http.Client{Timeout: 60 * time.Second},
+		HTTP:        &http.Client{Timeout: 60 * time.Second, Transport: transport},
 		Logger:      logger,
 	}
 
@@ -47,4 +48,20 @@ func buildRegistry(cfg Config, pool *pgxpool.Pool, keys *credential.Keyring, log
 		Concurrency: cfg.StackOverflowConcurrency,
 	})
 	return platform.NewRegistry(g, gh, gl, j, so)
+}
+
+// newHTTPTransport clones http.DefaultTransport (preserving HTTP/2, proxy and
+// TLS defaults) and raises idle connection limits to avoid TCP/TLS churn across
+// concurrent platform workers.
+func newHTTPTransport() *http.Transport {
+	var t *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = base.Clone()
+	} else {
+		t = &http.Transport{}
+	}
+	t.MaxIdleConns = 256
+	t.MaxIdleConnsPerHost = 64
+	t.IdleConnTimeout = 90 * time.Second
+	return t
 }

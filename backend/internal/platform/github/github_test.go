@@ -24,6 +24,7 @@ import (
 type fakeLease struct {
 	id          int64
 	reported    []platform.Quota
+	cooldowns   []time.Time
 	invalidated bool
 }
 
@@ -32,6 +33,10 @@ func (l *fakeLease) Credential() platform.Credential {
 }
 func (l *fakeLease) Report(_ context.Context, q platform.Quota) error {
 	l.reported = append(l.reported, q)
+	return nil
+}
+func (l *fakeLease) Cooldown(_ context.Context, until time.Time) error {
+	l.cooldowns = append(l.cooldowns, until)
 	return nil
 }
 func (l *fakeLease) Invalidate(context.Context, string) error { l.invalidated = true; return nil }
@@ -273,7 +278,12 @@ func TestOnCommitsMinedOnlyWhenRequested(t *testing.T) {
 
 func TestInCreationWindow(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2024, 1, d, 0, 0, 0, 0, time.UTC) }
-	page := []issueID{{"a", day(1)}, {"b", day(2)}, {"c", day(3)}, {"d", day(4)}}
+	page := []issueID{
+		{ID: "a", CreatedAt: day(1)},
+		{ID: "b", CreatedAt: day(2)},
+		{ID: "c", CreatedAt: day(3)},
+		{ID: "d", CreatedAt: day(4)},
+	}
 	created := func(n issueID) time.Time { return n.CreatedAt }
 	ids := func(ns []issueID) string {
 		var out string
@@ -755,6 +765,68 @@ func TestUserJobs(t *testing.T) {
 	}
 	if jobs := userJobs(nil); len(jobs) != 0 {
 		t.Errorf("jobs for no logins = %+v", jobs)
+	}
+}
+
+func TestAdaptiveBatching(t *testing.T) {
+	issues := []issueID{
+		{ID: "I_lean1", Comments: countOnly{TotalCount: 0}},
+		{ID: "I_heavy", Comments: countOnly{TotalCount: 150}},
+		{ID: "I_lean2", Comments: countOnly{TotalCount: 0}},
+		{ID: "I_med", Comments: countOnly{TotalCount: 120}},
+	}
+	ijobs := issueBatches(1, false, issues)
+	if len(ijobs) != 3 {
+		t.Fatalf("issueBatches = %d jobs, want 3 (1 lean + 2 heavy): %+v", len(ijobs), ijobs)
+	}
+	if a := ijobs[0].Args.(FetchIssuesArgs); !a.Lean || len(a.NodeIDs) != 2 {
+		t.Errorf("first issue batch = %+v, want lean with 2 IDs", a)
+	}
+	if a := ijobs[1].Args.(FetchIssuesArgs); a.Lean || len(a.NodeIDs) != 1 || a.NodeIDs[0] != "I_heavy" {
+		t.Errorf("second issue batch = %+v, want heavy isolated", a)
+	}
+
+	prs := []pullRequestID{
+		{ID: "PR_lean", Commits: countOnly{TotalCount: 2}},
+		{ID: "PR_mega", Comments: countOnly{TotalCount: 80}, Commits: countOnly{TotalCount: 50}, Reviews: countOnly{TotalCount: 40}, ReviewThreads: countOnly{TotalCount: 30}},
+		{ID: "PR_light", Comments: countOnly{TotalCount: 2}, Commits: countOnly{TotalCount: 1}, Reviews: countOnly{TotalCount: 1}},
+	}
+	pjobs := pullRequestBatches(1, false, prs)
+	if len(pjobs) != 3 {
+		t.Fatalf("pullRequestBatches = %d jobs, want 3 (1 lean + 1 mega + 1 light): %+v", len(pjobs), pjobs)
+	}
+	if a := pjobs[0].Args.(FetchPullRequestsArgs); !a.Lean || len(a.NodeIDs) != 1 || a.NodeIDs[0] != "PR_lean" {
+		t.Errorf("lean PR batch = %+v", a)
+	}
+	if a := pjobs[1].Args.(FetchPullRequestsArgs); a.Lean || len(a.NodeIDs) != 1 || a.NodeIDs[0] != "PR_mega" {
+		t.Errorf("mega PR batch = %+v", a)
+	}
+}
+
+func TestUsersFromWithMissing(t *testing.T) {
+	data := map[string]json.RawMessage{
+		"u0": json.RawMessage(`null`),
+	}
+	rows, missing, err := usersFromWithMissing(data, []string{"ghost-user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 || !slices.Equal(missing, []string{"ghost-user"}) {
+		t.Errorf("rows=%d missing=%v", len(rows), missing)
+	}
+}
+
+func TestDrainUsersJobOpts(t *testing.T) {
+	p := drainUsersJob(42)
+	args, ok := p.Args.(DrainUsersArgs)
+	if !ok || args.CollectionID != 42 {
+		t.Fatalf("args = %+v", p.Args)
+	}
+	if p.InsertOpts == nil || p.InsertOpts.UniqueOpts.ByPeriod != drainUsersPeriod || len(p.InsertOpts.UniqueOpts.ByState) != 0 {
+		t.Fatalf("unexpected unique opts (custom ByState without pending/running fails River validation): %+v", p.InsertOpts)
+	}
+	if time.Until(p.InsertOpts.ScheduledAt) < drainUsersPeriod {
+		t.Fatalf("ScheduledAt %v should exceed ByPeriod %v", p.InsertOpts.ScheduledAt, drainUsersPeriod)
 	}
 }
 

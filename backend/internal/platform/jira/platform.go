@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,11 +32,26 @@ type Config struct {
 	Hosts []string
 }
 
+type fieldCacheKey struct {
+	siteURL string
+	credID  int64
+}
+
+type fieldCacheEntry struct {
+	fields    Fields
+	expiresAt time.Time
+}
+
+const fieldCacheTTL = 15 * time.Minute
+
 type Platform struct {
 	cfg    Config
 	deps   platform.Deps
 	q      *sqlc.Queries
 	client *Client
+
+	fieldsMu    sync.RWMutex
+	fieldsCache map[fieldCacheKey]fieldCacheEntry
 }
 
 var (
@@ -50,7 +66,40 @@ func New(deps platform.Deps, cfg Config) *Platform {
 	if len(cfg.Hosts) == 0 {
 		cfg.Hosts = DefaultHosts
 	}
-	return &Platform{cfg: cfg, deps: deps, q: sqlc.New(deps.DB), client: NewClient(deps.HTTP, deps.Credentials, cfg.Hosts)}
+	return &Platform{
+		cfg:         cfg,
+		deps:        deps,
+		q:           sqlc.New(deps.DB),
+		client:      NewClient(deps.HTTP, deps.Credentials, cfg.Hosts),
+		fieldsCache: map[fieldCacheKey]fieldCacheEntry{},
+	}
+}
+
+// siteFields returns the sprint and development custom field IDs for site,
+// cached per (site_url, credential_id) for fieldCacheTTL so per-project
+// visibility pinning stays intact without re-fetching /rest/api/3/field for
+// every project.
+func (p *Platform) siteFields(ctx context.Context, site Site) (Fields, error) {
+	key := fieldCacheKey{siteURL: site.SiteURL, credID: site.CredentialID}
+	now := time.Now()
+	p.fieldsMu.RLock()
+	entry, ok := p.fieldsCache[key]
+	p.fieldsMu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.fields, nil
+	}
+	var fields []restField
+	if err := p.client.mustGet(ctx, site, "/rest/api/3/field", &fields); err != nil {
+		return Fields{}, err
+	}
+	resolved := customFields(fields)
+	p.fieldsMu.Lock()
+	if p.fieldsCache == nil {
+		p.fieldsCache = map[fieldCacheKey]fieldCacheEntry{}
+	}
+	p.fieldsCache[key] = fieldCacheEntry{fields: resolved, expiresAt: now.Add(fieldCacheTTL)}
+	p.fieldsMu.Unlock()
+	return resolved, nil
 }
 
 func (p *Platform) ID() platform.ID { return ID }

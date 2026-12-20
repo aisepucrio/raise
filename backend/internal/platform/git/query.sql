@@ -32,6 +32,18 @@ WHERE NOT EXISTS (
     WHERE rc.repository_id = sqlc.arg(repository_id) AND rc.sha = s.sha
 );
 
+-- name: ClassifyUnlinkedCommits :many
+-- Of shas not yet linked to repository_id, reports whether each already exists
+-- in the global commits table (e.g. mined via a fork), so plan_commits can
+-- bulk-link reused commits without re-running git log.
+SELECT s.sha::text AS sha,
+       EXISTS (SELECT 1 FROM commits c WHERE c.sha = s.sha) AS exists_in_commits
+FROM unnest(sqlc.arg(shas)::text[]) AS s(sha)
+WHERE NOT EXISTS (
+    SELECT 1 FROM repository_commits rc
+    WHERE rc.repository_id = sqlc.arg(repository_id) AND rc.sha = s.sha
+);
+
 -- name: InsertCommit :batchexec
 INSERT INTO commits (
     sha, parent_shas, author_name, author_email, authored_at,

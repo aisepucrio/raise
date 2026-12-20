@@ -17,6 +17,9 @@ import (
 type RateLimitedError struct {
 	Platform string
 	ResetAt  time.Time
+	// Exact skips the random stampede jitter (used for short API backoff
+	// durations such as Stack Exchange's per-method backoff).
+	Exact bool
 }
 
 func (e *RateLimitedError) Error() string {
@@ -42,8 +45,10 @@ func MapError(err error) error {
 	switch {
 	case errors.As(err, &rl):
 		wait := time.Until(rl.ResetAt)
-		// Jitter so all snoozed jobs don't stampede at the reset instant.
-		wait += time.Duration(rand.Int64N(int64(10 * time.Second)))
+		if !rl.Exact {
+			// Jitter so all snoozed jobs don't stampede at the reset instant.
+			wait += time.Duration(rand.Int64N(int64(10 * time.Second)))
+		}
 		return river.JobSnooze(min(max(wait, time.Second), maxSnooze))
 	case errors.Is(err, ErrNoCredential), errors.Is(err, ErrPermanent):
 		return river.JobCancel(err)

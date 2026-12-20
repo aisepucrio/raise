@@ -120,6 +120,9 @@ type Lease interface {
 	Credential() Credential
 	// Report records the quota observed in an API response.
 	Report(ctx context.Context, q Quota) error
+	// Cooldown marks the credential's account cooled down until the given time
+	// (e.g. after a GitHub secondary rate limit), so other workers skip it.
+	Cooldown(ctx context.Context, until time.Time) error
 	// Invalidate takes the credential out of rotation (e.g. after a 401).
 	Invalidate(ctx context.Context, reason string) error
 }

@@ -10,6 +10,49 @@ import (
 	"time"
 )
 
+const classifyUnlinkedCommits = `-- name: ClassifyUnlinkedCommits :many
+SELECT s.sha::text AS sha,
+       EXISTS (SELECT 1 FROM commits c WHERE c.sha = s.sha) AS exists_in_commits
+FROM unnest($1::text[]) AS s(sha)
+WHERE NOT EXISTS (
+    SELECT 1 FROM repository_commits rc
+    WHERE rc.repository_id = $2 AND rc.sha = s.sha
+)
+`
+
+type ClassifyUnlinkedCommitsParams struct {
+	Shas         []string `json:"shas"`
+	RepositoryID int64    `json:"repository_id"`
+}
+
+type ClassifyUnlinkedCommitsRow struct {
+	Sha             string `json:"sha"`
+	ExistsInCommits bool   `json:"exists_in_commits"`
+}
+
+// Of shas not yet linked to repository_id, reports whether each already exists
+// in the global commits table (e.g. mined via a fork), so plan_commits can
+// bulk-link reused commits without re-running git log.
+func (q *Queries) ClassifyUnlinkedCommits(ctx context.Context, arg ClassifyUnlinkedCommitsParams) ([]ClassifyUnlinkedCommitsRow, error) {
+	rows, err := q.db.Query(ctx, classifyUnlinkedCommits, arg.Shas, arg.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassifyUnlinkedCommitsRow
+	for rows.Next() {
+		var i ClassifyUnlinkedCommitsRow
+		if err := rows.Scan(&i.Sha, &i.ExistsInCommits); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dashboardCommitActivity = `-- name: DashboardCommitActivity :many
 SELECT CASE WHEN c.authored_at < $1::timestamptz
             THEN date_trunc($2::text, $1::timestamptz, 'UTC') - interval '1 microsecond'

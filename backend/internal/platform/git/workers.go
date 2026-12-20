@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -13,14 +14,21 @@ import (
 )
 
 const (
-	filterChunk   = 10_000 // SHAs per "which of these are already mined" query
-	insertChunk   = 1_000  // jobs per InsertMany call
-	diffBatchSize = 100    // commits per MineDiffBatch job
+	filterChunk       = 10_000   // SHAs per "which of these are already mined" query
+	insertChunk       = 1_000    // jobs per InsertMany call
+	diffBatchSize     = 100      // commits per MineDiffBatch job
+	diffFlushBytes    = 8 << 20  // flush buffered diffs every ~8 MiB
+	syncMirrorTimeout = 30 * time.Minute
+	diffBatchTimeout  = 10 * time.Minute
 )
 
 type syncMirrorWorker struct {
 	river.WorkerDefaults[SyncMirrorArgs]
 	p *Platform
+}
+
+func (w *syncMirrorWorker) Timeout(*river.Job[SyncMirrorArgs]) time.Duration {
+	return syncMirrorTimeout
 }
 
 func (w *syncMirrorWorker) Work(ctx context.Context, job *river.Job[SyncMirrorArgs]) error {
@@ -80,27 +88,40 @@ func (w *planCommitsWorker) Work(ctx context.Context, job *river.Job[PlanCommits
 	if err != nil {
 		return err
 	}
-	var pending []string
+	var pending, reused []string
 	for chunk := range chunks(all, filterChunk) {
-		unmined, err := p.q.FilterUnminedCommits(ctx, sqlc.FilterUnminedCommitsParams{RepositoryID: repoID, Shas: chunk})
+		classified, err := p.q.ClassifyUnlinkedCommits(ctx, sqlc.ClassifyUnlinkedCommitsParams{RepositoryID: repoID, Shas: chunk})
 		if err != nil {
 			return err
 		}
-		pending = append(pending, unmined...)
+		for _, c := range classified {
+			if c.ExistsInCommits {
+				reused = append(reused, c.Sha)
+			} else {
+				pending = append(pending, c.Sha)
+			}
+		}
 	}
 
 	var jobs []river.InsertManyParams
 	for batch := range chunks(pending, p.cfg.BatchSize) {
 		jobs = append(jobs, jobkit.Job(MineCommitBatchArgs{RepositoryID: repoID, SHAs: batch, Enrich: job.Args.Enrich, Diffs: job.Args.Diffs}))
 	}
-	if job.Args.Diffs {
-		// Commits mined earlier without their diffs. The pending ones aren't
-		// linked to the repository yet; their batches chain their diffs.
-		undiffed, err := p.q.ListCommitsWithoutDiffs(ctx, repoID)
+	if len(reused) > 0 && len(job.Args.Enrich) > 0 {
+		repo, err := p.GetRepository(ctx, repoID)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %v", jobkit.ErrPermanent, err)
 		}
-		jobs = append(jobs, diffJobs(repoID, undiffed)...)
+		for _, ref := range repo.Remotes {
+			e, ok := p.enrichers[ref.Platform]
+			req, requested := job.Args.Enrich[ref.Platform]
+			if !ok || !requested {
+				continue
+			}
+			for batch := range chunks(reused, p.cfg.BatchSize) {
+				jobs = append(jobs, e.OnCommitsMined(repo, ref, req, batch)...)
+			}
+		}
 	}
 
 	names := make([]string, len(refs))
@@ -112,13 +133,29 @@ func (w *planCommitsWorker) Work(ctx context.Context, job *river.Job[PlanCommits
 	enq := jobkit.FromJob(ctx, job.JobRow)
 	return pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
 		q := p.q.WithTx(tx)
+		// Bulk-link commits already present in global commits (e.g. from a fork)
+		// before checking ListCommitsWithoutDiffs so any reused commits missing
+		// diffs are also planned.
+		for chunk := range chunks(reused, filterChunk) {
+			if err := q.LinkCommits(ctx, sqlc.LinkCommitsParams{RepositoryID: repoID, Shas: chunk}); err != nil {
+				return err
+			}
+		}
+		txJobs := jobs
+		if job.Args.Diffs {
+			undiffed, err := q.ListCommitsWithoutDiffs(ctx, repoID)
+			if err != nil {
+				return err
+			}
+			txJobs = append(slices.Clip(txJobs), diffJobs(repoID, undiffed)...)
+		}
 		if err := q.DeleteRefs(ctx, repoID); err != nil {
 			return err
 		}
 		if err := q.InsertRefs(ctx, sqlc.InsertRefsParams{RepositoryID: repoID, Names: names, Shas: shas}); err != nil {
 			return err
 		}
-		for chunk := range chunks(jobs, insertChunk) {
+		for chunk := range chunks(txJobs, insertChunk) {
 			if _, err := enq.Enqueue(ctx, tx, chunk...); err != nil {
 				return err
 			}
@@ -215,16 +252,52 @@ type mineDiffBatchWorker struct {
 	p *Platform
 }
 
-// Work stores each commit's diffs as git streams them, so a batch never holds
-// more than one commit's diffs (at most maxCommitDiffBytes) in memory.
+func (w *mineDiffBatchWorker) Timeout(*river.Job[MineDiffBatchArgs]) time.Duration {
+	return diffBatchTimeout
+}
+
+// Work streams git log --patch outside any database transaction and flushes
+// buffered commits in short transactions (every ~8 MiB), so slow git
+// subprocesses never hold pooled DB connections or long-lived transactions.
 func (w *mineDiffBatchWorker) Work(ctx context.Context, job *river.Job[MineDiffBatchArgs]) error {
 	p := w.p
-	return pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
-		q := p.q.WithTx(tx)
-		return p.mirrors.Diffs(ctx, job.Args.RepositoryID, job.Args.SHAs, func(c CommitDiffs) error {
-			return storeDiffs(ctx, q, c)
+	var pending []CommitDiffs
+	var pendingBytes int
+
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		err := pgx.BeginFunc(ctx, p.deps.DB, func(tx pgx.Tx) error {
+			q := p.q.WithTx(tx)
+			for _, c := range pending {
+				if err := storeDiffs(ctx, q, c); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
+		pending = pending[:0]
+		pendingBytes = 0
+		return err
+	}
+
+	err := p.mirrors.Diffs(ctx, job.Args.RepositoryID, job.Args.SHAs, func(c CommitDiffs) error {
+		for _, f := range c.Files {
+			if f.Diff != nil {
+				pendingBytes += len(*f.Diff)
+			}
+		}
+		pending = append(pending, c)
+		if pendingBytes >= diffFlushBytes {
+			return flush()
+		}
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return flush()
 }
 
 func chunks[T any](s []T, n int) func(func([]T) bool) {

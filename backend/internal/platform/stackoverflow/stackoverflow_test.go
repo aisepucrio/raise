@@ -46,7 +46,8 @@ func (l *fakeLease) Report(_ context.Context, q platform.Quota) error {
 	l.reported = append(l.reported, q)
 	return nil
 }
-func (l *fakeLease) Invalidate(context.Context, string) error { l.invalidated = true; return nil }
+func (l *fakeLease) Cooldown(context.Context, time.Time) error { return nil }
+func (l *fakeLease) Invalidate(context.Context, string) error  { l.invalidated = true; return nil }
 
 // fakeLeaser leases credentials 1..n in turn, skipping invalidated ones.
 type fakeLeaser struct {
@@ -244,7 +245,8 @@ type secretLease struct{}
 
 func (secretLease) Credential() platform.Credential              { return secretCredential() }
 func (secretLease) Report(context.Context, platform.Quota) error { return nil }
-func (secretLease) Invalidate(context.Context, string) error     { return nil }
+func (secretLease) Cooldown(context.Context, time.Time) error { return nil }
+func (secretLease) Invalidate(context.Context, string) error  { return nil }
 
 func TestClientTransportErrorsHideCredential(t *testing.T) {
 	// Connection refused: a server that has gone.

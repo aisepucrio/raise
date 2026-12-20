@@ -274,8 +274,6 @@ func (b *batch) addIssue(is restIssue) {
 	}
 	var custom map[string]json.RawMessage
 	b.fail(json.Unmarshal(is.Fields, &custom))
-	raw, err := issuePayload(is)
-	b.fail(err)
 
 	row := sqlc.UpsertIssueParams{
 		SiteID: b.site.SiteID, JiraID: is.ID, Key: is.Key, ProjectJiraID: f.Project.ID,
@@ -286,7 +284,6 @@ func (b *batch) addIssue(is restIssue) {
 		RemainingEstimateSeconds: f.TimeEstimate, TimeSpentSeconds: f.TimeSpent,
 		VoteCount: f.Votes.Votes, WatchCount: f.Watches.WatchCount,
 		JiraCreatedAt: f.Created.Time, JiraUpdatedAt: f.Updated.Time, JiraResolvedAt: f.ResolutionDate.ptr(),
-		RawPayload: raw,
 	}
 	if f.Parent != nil {
 		row.ParentJiraID = &f.Parent.ID
@@ -311,13 +308,12 @@ func (b *batch) addIssue(is restIssue) {
 	if f.Comment != nil {
 		row.CommentCount = int32(f.Comment.Total)
 		b.addComments(is.ID, f.Comment.Comments)
-		b.morePages(is.ID, ResourceComments, *f.Comment, commentPageSize)
+		b.morePages(is.ID, ResourceComments, *f.Comment)
 	}
 	if f.Worklog != nil {
 		b.addWorklogs(is.ID, f.Worklog.Worklogs)
-		b.morePages(is.ID, ResourceWorklogs, *f.Worklog, worklogPageSize)
+		b.morePages(is.ID, ResourceWorklogs, *f.Worklog)
 	}
-	b.issues = append(b.issues, row)
 
 	keepLinks := []string{}
 	for _, l := range f.IssueLinks {
@@ -365,8 +361,10 @@ func (b *batch) addIssue(is restIssue) {
 	})
 
 	if b.commits && b.fields.Development != "" {
-		if hasCommits(custom[b.fields.Development]) {
-			b.jobs = append(b.jobs, jobkit.Job(FetchIssueCommitsArgs{Site: b.site, IssueID: is.ID}))
+		if ok, appTypes := devStatusInfo(custom[b.fields.Development]); ok {
+			b.jobs = append(b.jobs, jobkit.Job(FetchIssueCommitsArgs{
+				Site: b.site, IssueID: is.ID, ApplicationTypes: appTypes,
+			}))
 		} else {
 			// Commits stored by an earlier run may have been unlinked.
 			b.noCommits = append(b.noCommits, sqlc.DeleteIssueCommitsParams{
@@ -374,12 +372,19 @@ func (b *batch) addIssue(is restIssue) {
 			})
 		}
 	}
+
+	raw, err := issuePayloadFromMap(is.ID, is.Key, custom)
+	b.fail(err)
+	row.RawPayload = raw
+	b.issues = append(b.issues, row)
 }
 
-// morePages fans out the pages of an issue resource after the first one.
-func (b *batch) morePages(issueID, resource string, p page, size int) {
-	for start := p.next(); start < p.Total; start += size {
-		b.jobs = append(b.jobs, jobkit.Job(FetchIssuePageArgs{Site: b.site, IssueID: issueID, Resource: resource, StartAt: start}))
+// morePages enqueues the next page of an issue resource after p. Subsequent
+// pages chain off the actual returned count in fetchIssuePageWorker so Jira
+// clamping maxResults can never cause silent gaps.
+func (b *batch) morePages(issueID, resource string, p page) {
+	if next := p.next(); next < p.Total && next > p.StartAt {
+		b.jobs = append(b.jobs, jobkit.Job(FetchIssuePageArgs{Site: b.site, IssueID: issueID, Resource: resource, StartAt: next}))
 	}
 }
 
@@ -509,16 +514,13 @@ func execBatch[P any, R batchResults](ctx context.Context, send func(context.Con
 	return first
 }
 
-// issuePayload is the issue's JSON without the comments and worklogs, which
-// have their own tables.
-func issuePayload(is restIssue) (json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(is.Fields, &fields); err != nil {
-		return nil, err
-	}
+// issuePayloadFromMap builds the issue's raw_payload from an already-decoded
+// fields map, stripping comments and worklogs (which have their own tables)
+// without re-unmarshaling is.Fields.
+func issuePayloadFromMap(id, key string, fields map[string]json.RawMessage) (json.RawMessage, error) {
 	delete(fields, "comment")
 	delete(fields, "worklog")
-	return json.Marshal(map[string]any{"id": is.ID, "key": is.Key, "fields": fields})
+	return json.Marshal(map[string]any{"id": id, "key": key, "fields": fields})
 }
 
 // devRepositoryCount finds the repository count in the development field's
@@ -530,15 +532,104 @@ var devRepositoryCount = regexp.MustCompile(`repository=\{count=(\d+)|"repositor
 // hasCommits reports whether an issue's development field says it has
 // linked commits.
 func hasCommits(raw json.RawMessage) bool {
+	ok, _ := devStatusInfo(raw)
+	return ok
+}
+
+// devStatusInfo inspects an issue's development custom field and reports
+// whether it has linked commits and, when the embedded JSON summary is
+// non-stale, complete and internally consistent, the sorted applicationType
+// keys with count > 0 so fetchIssueCommitsWorker can skip
+// /rest/dev-status/latest/issue/summary.
+func devStatusInfo(raw json.RawMessage) (bool, []string) {
 	var s string
 	if raw == nil || json.Unmarshal(raw, &s) != nil || s == "" || s == "{}" {
-		return false
+		return false, nil
+	}
+	if _, after, found := strings.Cut(s, "json="); found {
+		if j := extractJSONObject(after); j != "" {
+			var parsed struct {
+				CachedValue struct {
+					Errors  []any `json:"errors"`
+					Summary struct {
+						Repository struct {
+							Overall struct {
+								Count *int `json:"count"`
+							} `json:"overall"`
+							ByInstanceType map[string]struct {
+								Count int `json:"count"`
+							} `json:"byInstanceType"`
+						} `json:"repository"`
+					} `json:"summary"`
+				} `json:"cachedValue"`
+				IsStale *bool `json:"isStale"`
+			}
+			if json.Unmarshal([]byte(j), &parsed) == nil &&
+				len(parsed.CachedValue.Errors) == 0 &&
+				parsed.IsStale != nil && !*parsed.IsStale &&
+				parsed.CachedValue.Summary.Repository.Overall.Count != nil {
+				overall := *parsed.CachedValue.Summary.Repository.Overall.Count
+				var appTypes []string
+				bySum := 0
+				for k, v := range parsed.CachedValue.Summary.Repository.ByInstanceType {
+					if v.Count > 0 {
+						appTypes = append(appTypes, k)
+						bySum += v.Count
+					}
+				}
+				slices.Sort(appTypes)
+				if overall == 0 && bySum == 0 {
+					return false, nil
+				}
+				if overall > 0 && len(appTypes) > 0 && bySum == overall {
+					return true, appTypes
+				}
+				// Incomplete or inconsistent cached summary: fall back to live /summary.
+				if overall > 0 || bySum > 0 {
+					return true, nil
+				}
+			}
+		}
 	}
 	if m := devRepositoryCount.FindStringSubmatch(s); m != nil {
 		n, _ := strconv.Atoi(m[1] + m[2])
-		return n > 0
+		return n > 0, nil
 	}
-	return strings.Contains(s, "repository")
+	return strings.Contains(s, "repository"), nil
+}
+
+// extractJSONObject returns the balanced top-level JSON object starting at s[0]
+// ('{'), or "" if s does not start with a complete JSON object.
+func extractJSONObject(s string) string {
+	if len(s) == 0 || s[0] != '{' {
+		return ""
+	}
+	depth, inString, escaped := 0, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return s[:i+1]
+			}
+		}
+	}
+	return ""
 }
 
 func names(ns []named) []string {

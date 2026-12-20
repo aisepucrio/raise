@@ -14,53 +14,64 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/jackc/pgx/v5/pgxpool"
+	"syscall"
+	"time"
 )
 
 // Mirrors manages bare mirrors of repositories on local disk. Only branches
 // and tags are fetched (not e.g. GitHub's refs/pull/*), so the mined history
 // is what the repository itself contains.
 //
-// Sync is serialised per repository with a Postgres advisory lock; reads (Log,
-// RevList, Refs) run concurrently and are safe alongside a fetch.
+// Sync and Remove are serialised per repository with a local file lock
+// (<mirror_dir>/<id>.git.lock) so long git fetches never hold database
+// connections; reads (Log, RevList, Refs) run concurrently and are safe
+// alongside a fetch.
 type Mirrors struct {
-	dir  string
-	git  string
-	pool *pgxpool.Pool
+	dir string
+	git string
 }
 
-// lockNamespace is the first key of the two-key advisory lock.
-const lockNamespace = 0x6d6972 // "mir"
-
-func NewMirrors(dir, gitBinary string, pool *pgxpool.Pool) *Mirrors {
-	return &Mirrors{dir: dir, git: gitBinary, pool: pool}
+func NewMirrors(dir, gitBinary string) *Mirrors {
+	return &Mirrors{dir: dir, git: gitBinary}
 }
 
 func (m *Mirrors) Path(repoID int64) string {
 	return filepath.Join(m.dir, fmt.Sprintf("%d.git", repoID))
 }
 
-// lock takes the repository's mirror lock on a dedicated connection and
-// returns its release.
+func (m *Mirrors) lockPath(repoID int64) string {
+	return filepath.Join(m.dir, fmt.Sprintf("%d.git.lock", repoID))
+}
+
+// lock takes an exclusive advisory file lock (flock) for the repository and
+// returns its release function.
 func (m *Mirrors) lock(ctx context.Context, repoID int64) (func(), error) {
-	conn, err := m.pool.Acquire(ctx)
+	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create mirror dir: %w", err)
+	}
+	f, err := os.OpenFile(m.lockPath(repoID), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open mirror lock: %w", err)
 	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1::int, $2::int)", lockNamespace, repoID); err != nil {
-		conn.Release()
-		return nil, fmt.Errorf("lock mirror: %w", err)
-	}
-	return func() {
-		_, err := conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1::int, $2::int)", lockNamespace, repoID)
-		if err != nil {
-			// A session lock would outlive this job on a pooled connection;
-			// closing the connection releases it.
-			_ = conn.Conn().Close(context.WithoutCancel(ctx))
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = f.Close()
+			}, nil
 		}
-		conn.Release()
-	}, nil
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+			_ = f.Close()
+			return nil, fmt.Errorf("lock mirror: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // MirroredRepositories lists the repository IDs that have a mirror on disk.
@@ -96,7 +107,9 @@ func (m *Mirrors) Remove(ctx context.Context, repoID int64) error {
 	return os.RemoveAll(m.Path(repoID))
 }
 
-// Sync clones the repository if it isn't mirrored yet, then fetches.
+// Sync clones the repository if it isn't mirrored yet, then fetches. When new
+// objects are fetched, it runs incremental mirror maintenance (repack +
+// commit-graph) under the same mirror lock.
 func (m *Mirrors) Sync(ctx context.Context, repoID int64, url string, auth *CloneAuth) error {
 	unlock, err := m.lock(ctx, repoID)
 	if err != nil {
@@ -105,19 +118,43 @@ func (m *Mirrors) Sync(ctx context.Context, repoID int64, url string, auth *Clon
 	defer unlock()
 
 	path := m.Path(repoID)
+	isNew := false
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		if err := m.initMirror(ctx, path, url); err != nil {
 			return err
 		}
+		isNew = true
 	} else if err != nil {
 		return err
 	}
 
+	var beforeRefs []byte
+	if !isNew {
+		beforeRefs, _ = m.run(ctx, nil, nil, "-C", path, "for-each-ref", "refs/heads", "refs/tags")
+	}
+	if _, err := m.run(ctx, nil, nil, "-C", path, "config", "fetch.writeCommitGraph", "true"); err != nil {
+		return err
+	}
 	if _, err := m.run(ctx, nil, nil, "-C", path, "remote", "set-url", "origin", url); err != nil {
 		return err
 	}
-	_, err = m.run(ctx, authEnv(auth), nil, "-C", path, "fetch", "--prune", "--quiet", "origin")
-	return err
+	if _, err := m.run(ctx, authEnv(auth), nil, "-C", path, "fetch", "--prune", "--quiet", "origin"); err != nil {
+		return err
+	}
+
+	changed := isNew
+	if !changed {
+		afterRefs, err := m.run(ctx, nil, nil, "-C", path, "for-each-ref", "refs/heads", "refs/tags")
+		changed = err == nil && !bytes.Equal(beforeRefs, afterRefs)
+	}
+	if changed {
+		// Best-effort incremental maintenance packs loose objects, repacks
+		// packfiles incrementally (since gc.auto=0), and keeps the commit-graph
+		// fresh for rev-list/log.
+		_, _ = m.run(ctx, nil, nil, "-C", path, "maintenance", "run",
+			"--task=loose-objects", "--task=incremental-repack", "--task=commit-graph")
+	}
+	return nil
 }
 
 // initMirror creates an empty bare repository configured to fetch branches and
@@ -139,6 +176,7 @@ func (m *Mirrors) initMirror(ctx context.Context, path, url string) error {
 		{"-C", tmp, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"},
 		{"-C", tmp, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"},
 		{"-C", tmp, "config", "gc.auto", "0"},
+		{"-C", tmp, "config", "fetch.writeCommitGraph", "true"},
 	}
 	for _, args := range steps {
 		if _, err := m.run(ctx, nil, nil, args...); err != nil {

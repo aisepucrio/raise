@@ -103,8 +103,9 @@ const (
 )
 
 // FetchIssuePageArgs fetches one page, starting at StartAt, of an issue's
-// comments or worklogs that didn't fit in its FetchIssues response.
-// FetchIssues knows their total, so it fans out every page at once.
+// comments or worklogs that didn't fit in its FetchIssues response, and chains
+// the next page based on the actual returned count so Jira clamping maxResults
+// can never skip items.
 type FetchIssuePageArgs struct {
 	Site
 	IssueID  string `json:"issue_id"`
@@ -116,11 +117,13 @@ func (FetchIssuePageArgs) Kind() string                 { return "jira.fetch_iss
 func (FetchIssuePageArgs) InsertOpts() river.InsertOpts { return insertOpts() }
 
 // FetchIssueCommitsArgs fetches the commits linked to one issue through the
-// development panel (a summary request, then one request per source-code
-// integration that has repository data) and replaces the issue's stored set.
+// development panel and replaces the issue's stored set. When ApplicationTypes
+// is populated from a non-stale cached development field summary, the /summary
+// request is skipped; otherwise /summary is queried to discover integrations.
 type FetchIssueCommitsArgs struct {
 	Site
-	IssueID string `json:"issue_id"`
+	IssueID          string   `json:"issue_id"`
+	ApplicationTypes []string `json:"application_types,omitempty"`
 }
 
 func (FetchIssueCommitsArgs) Kind() string                 { return "jira.fetch_issue_commits" }

@@ -46,7 +46,7 @@ func (w *fetchRepositoryWorker) Work(ctx context.Context, job *river.Job[FetchRe
 		if !a.Users {
 			return nil
 		}
-		jobs, err := unminedUserJobs(ctx, q, []string{row.OwnerLogin})
+		jobs, err := unminedUserJobs(ctx, q, jobkit.CollectionID(job.JobRow), []string{row.OwnerLogin})
 		if err != nil {
 			return err
 		}
@@ -76,15 +76,8 @@ func (w *listIssuesWorker) Work(ctx context.Context, job *river.Job[ListIssuesAr
 	}
 	page := out.Repository.Issues
 	nodes, pastWindow := inCreationWindow(page.Nodes, func(n issueID) time.Time { return n.CreatedAt }, a.CreatedSince, a.CreatedUntil)
-	ids := make([]string, len(nodes))
-	for i, n := range nodes {
-		ids[i] = n.ID
-	}
 
-	var jobs []river.InsertManyParams
-	for chunk := range slices.Chunk(ids, issueBatchSize) {
-		jobs = append(jobs, jobkit.Job(FetchIssuesArgs{RepositoryID: a.RepositoryID, NodeIDs: chunk, Users: a.Users}))
-	}
+	jobs := issueBatches(a.RepositoryID, a.Users, nodes)
 	if page.PageInfo.HasNextPage && !pastWindow {
 		next := a
 		next.Cursor = page.PageInfo.EndCursor
@@ -119,7 +112,6 @@ func (w *listPullRequestsWorker) Work(ctx context.Context, job *river.Job[ListPu
 		return notFound(a.Owner, a.Name)
 	}
 	page := out.Repository.PullRequests
-	var ids []string
 	// A full run lists in creation order, so it stops past the creation
 	// window; an incremental run stops at Since and filters by the window.
 	created := func(n pullRequestID) time.Time { return n.CreatedAt }
@@ -136,14 +128,8 @@ func (w *listPullRequestsWorker) Work(ctx context.Context, job *river.Job[ListPu
 			}
 		}
 	}
-	for _, n := range nodes {
-		ids = append(ids, n.ID)
-	}
 
-	var jobs []river.InsertManyParams
-	for chunk := range slices.Chunk(ids, pullRequestBatchSize) {
-		jobs = append(jobs, jobkit.Job(FetchPullRequestsArgs{RepositoryID: a.RepositoryID, NodeIDs: chunk, Users: a.Users}))
-	}
+	jobs := pullRequestBatches(a.RepositoryID, a.Users, nodes)
 	if page.PageInfo.HasNextPage && !done {
 		next := a
 		next.Cursor = page.PageInfo.EndCursor
@@ -157,26 +143,45 @@ type fetchIssuesWorker struct {
 	p *Platform
 }
 
+func (w *fetchIssuesWorker) Timeout(*river.Job[FetchIssuesArgs]) time.Duration {
+	return 3 * time.Minute
+}
+
 func (w *fetchIssuesWorker) Work(ctx context.Context, job *river.Job[FetchIssuesArgs]) error {
 	a := job.Args
 	var out struct {
 		Nodes []*node[gqlIssue] `json:"nodes"`
 	}
-	err := w.p.client.Query(ctx, queryFetchIssues, map[string]any{"ids": a.NodeIDs}, &out)
+	q := queryFetchIssues
+	if a.Lean {
+		q = queryFetchIssuesLean
+	}
+	err := w.p.client.Query(ctx, q, map[string]any{"ids": a.NodeIDs}, &out)
 	if errors.Is(err, ErrQueryTimeout) && len(a.NodeIDs) > 1 {
 		return w.p.split(ctx, job.JobRow, a.NodeIDs, func(ids []string) river.JobArgs {
-			return FetchIssuesArgs{RepositoryID: a.RepositoryID, NodeIDs: ids, Users: a.Users}
+			return FetchIssuesArgs{RepositoryID: a.RepositoryID, NodeIDs: ids, Lean: a.Lean, Users: a.Users}
 		})
 	}
 	if err != nil {
 		return err
 	}
 	b := &batch{repoID: a.RepositoryID, users: a.Users}
+	var refetchIDs []string
 	for _, n := range out.Nodes {
 		// Deleted or transferred issues come back as null.
-		if n != nil && n.V.ID != "" {
-			b.addIssue(*n)
+		if n == nil || n.V.ID == "" {
+			continue
 		}
+		// If a comment arrived between list_issues and a lean fetch, re-fetch
+		// this issue with the full query so no comments are silently missed.
+		if a.Lean && n.V.Comments.TotalCount > 0 {
+			refetchIDs = append(refetchIDs, n.V.ID)
+			continue
+		}
+		b.addIssue(*n)
+	}
+	if len(refetchIDs) > 0 {
+		b.jobs = append(b.jobs, jobkit.Job(FetchIssuesArgs{RepositoryID: a.RepositoryID, NodeIDs: refetchIDs, Users: a.Users}))
 	}
 	return w.p.enqueue(ctx, job.JobRow, b, b.jobs)
 }
@@ -186,25 +191,42 @@ type fetchPullRequestsWorker struct {
 	p *Platform
 }
 
+func (w *fetchPullRequestsWorker) Timeout(*river.Job[FetchPullRequestsArgs]) time.Duration {
+	return 3 * time.Minute
+}
+
 func (w *fetchPullRequestsWorker) Work(ctx context.Context, job *river.Job[FetchPullRequestsArgs]) error {
 	a := job.Args
 	var out struct {
 		Nodes []*node[gqlPullRequest] `json:"nodes"`
 	}
-	err := w.p.client.Query(ctx, queryFetchPullRequests, map[string]any{"ids": a.NodeIDs}, &out)
+	q := queryFetchPullRequests
+	if a.Lean {
+		q = queryFetchPullRequestsLean
+	}
+	err := w.p.client.Query(ctx, q, map[string]any{"ids": a.NodeIDs}, &out)
 	if errors.Is(err, ErrQueryTimeout) && len(a.NodeIDs) > 1 {
 		return w.p.split(ctx, job.JobRow, a.NodeIDs, func(ids []string) river.JobArgs {
-			return FetchPullRequestsArgs{RepositoryID: a.RepositoryID, NodeIDs: ids, Users: a.Users}
+			return FetchPullRequestsArgs{RepositoryID: a.RepositoryID, NodeIDs: ids, Lean: a.Lean, Users: a.Users}
 		})
 	}
 	if err != nil {
 		return err
 	}
 	b := &batch{repoID: a.RepositoryID, users: a.Users}
+	var refetchIDs []string
 	for _, n := range out.Nodes {
-		if n != nil && n.V.ID != "" {
-			b.addPullRequest(*n)
+		if n == nil || n.V.ID == "" {
+			continue
 		}
+		if a.Lean && (n.V.Comments.TotalCount > 0 || n.V.Reviews.TotalCount > 0 || n.V.ReviewThreads.TotalCount > 0) {
+			refetchIDs = append(refetchIDs, n.V.ID)
+			continue
+		}
+		b.addPullRequest(*n)
+	}
+	if len(refetchIDs) > 0 {
+		b.jobs = append(b.jobs, jobkit.Job(FetchPullRequestsArgs{RepositoryID: a.RepositoryID, NodeIDs: refetchIDs, Users: a.Users}))
 	}
 	return w.p.enqueue(ctx, job.JobRow, b, b.jobs)
 }
@@ -333,7 +355,7 @@ func (w *fetchCommitsWorker) Work(ctx context.Context, job *river.Job[FetchCommi
 		if !a.Users {
 			return nil
 		}
-		jobs, err := unminedUserJobs(ctx, q, b.logins())
+		jobs, err := unminedUserJobs(ctx, q, jobkit.CollectionID(job.JobRow), b.logins())
 		if err != nil {
 			return err
 		}
@@ -406,17 +428,52 @@ func (w *fetchReleaseAssetsWorker) Work(ctx context.Context, job *river.Job[Fetc
 	return w.p.enqueue(ctx, job.JobRow, b, b.jobs)
 }
 
+// userFreshnessWindow is how long a mined user profile (or negative-cache
+// entry) is considered fresh by planUsersWorker before being re-fetched.
+const userFreshnessWindow = 7 * 24 * time.Hour
+
 type planUsersWorker struct {
 	river.WorkerDefaults[PlanUsersArgs]
 	p *Platform
 }
 
 func (w *planUsersWorker) Work(ctx context.Context, job *river.Job[PlanUsersArgs]) error {
-	logins, err := w.p.q.ListRepositoryLogins(ctx, job.Args.RepositoryID)
+	logins, err := w.p.q.ListRepositoryLogins(ctx, sqlc.ListRepositoryLoginsParams{
+		RepositoryID: job.Args.RepositoryID,
+		StaleBefore:  time.Now().Add(-userFreshnessWindow),
+	})
 	if err != nil {
 		return err
 	}
 	return w.p.enqueue(ctx, job.JobRow, nil, userJobs(logins))
+}
+
+type drainUsersWorker struct {
+	river.WorkerDefaults[DrainUsersArgs]
+	p *Platform
+}
+
+func (w *drainUsersWorker) Work(ctx context.Context, job *river.Job[DrainUsersArgs]) error {
+	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
+		q := w.p.q.WithTx(tx)
+		var jobs []river.InsertManyParams
+		for {
+			claimed, err := q.ClaimPendingUsers(ctx, sqlc.ClaimPendingUsersParams{
+				CollectionID: job.Args.CollectionID,
+				BatchLimit:   userBatchSize,
+			})
+			if err != nil {
+				return err
+			}
+			if len(claimed) == 0 {
+				break
+			}
+			jobs = append(jobs, jobkit.Job(FetchUsersArgs{Logins: claimed}))
+		}
+		_ = q.PruneOldPendingUsers(ctx)
+		_, err := jobkit.FromJob(ctx, job.JobRow).Enqueue(ctx, tx, jobs...)
+		return err
+	})
 }
 
 type fetchUsersWorker struct {
@@ -440,12 +497,21 @@ func (w *fetchUsersWorker) Work(ctx context.Context, job *river.Job[FetchUsersAr
 	if err != nil {
 		return err
 	}
-	rows, err := usersFrom(out, a.Logins)
+	rows, missing, err := usersFromWithMissing(out, a.Logins)
 	if err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
-		return writeUsers(ctx, w.p.q.WithTx(tx), rows)
+		q := w.p.q.WithTx(tx)
+		if err := writeUsers(ctx, q, rows); err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			if err := q.UpsertMissingUsers(ctx, missing); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -457,8 +523,11 @@ type fetchBotWorker struct {
 func (w *fetchBotWorker) Work(ctx context.Context, job *river.Job[FetchBotArgs]) error {
 	var u node[restUser]
 	found, err := w.p.client.Get(ctx, "/users/"+url.PathEscape(job.Args.Login), &u)
-	if err != nil || !found {
-		return err // a bot that no longer exists is skipped
+	if err != nil {
+		return err
+	}
+	if !found {
+		return w.p.q.UpsertMissingUsers(ctx, []string{job.Args.Login})
 	}
 	return pgx.BeginFunc(ctx, w.p.deps.DB, func(tx pgx.Tx) error {
 		return writeUsers(ctx, w.p.q.WithTx(tx), []sqlc.UpsertUserParams{botRow(job.Args.Login, u)})
@@ -475,7 +544,7 @@ func (p *Platform) enqueue(ctx context.Context, row *rivertype.JobRow, b *batch,
 				return err
 			}
 			if b.users {
-				users, err := unminedUserJobs(ctx, q, b.logins())
+				users, err := unminedUserJobs(ctx, q, jobkit.CollectionID(row), b.logins())
 				if err != nil {
 					return err
 				}
@@ -489,6 +558,7 @@ func (p *Platform) enqueue(ctx context.Context, row *rivertype.JobRow, b *batch,
 
 // split replaces a batch that timed out on GitHub's side with two halves.
 func (p *Platform) split(ctx context.Context, row *rivertype.JobRow, ids []string, args func([]string) river.JobArgs) error {
+	jobkit.RecordBatchSplit(ctx)
 	half := len(ids) / 2
 	p.deps.Logger.Info("splitting GitHub batch after timeout", "kind", row.Kind, "size", len(ids))
 	return p.enqueue(ctx, row, nil, []river.InsertManyParams{
@@ -509,15 +579,102 @@ func nilIfEmpty(s string) any {
 }
 
 // issueID and pullRequestID are the nodes of the listing queries.
+type countOnly struct {
+	TotalCount int `json:"totalCount"`
+}
+
 type issueID struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
+	Comments  countOnly `json:"comments"`
 }
 
 type pullRequestID struct {
-	ID        string    `json:"id"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID            string    `json:"id"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	Comments      countOnly `json:"comments"`
+	Commits       countOnly `json:"commits"`
+	Reviews       countOnly `json:"reviews"`
+	ReviewThreads countOnly `json:"reviewThreads"`
+}
+
+// issueBatches bin-packs issues into FetchIssues batches by nested comment
+// weight, separating zero-comment issues into lean batches that omit the
+// comments connection.
+func issueBatches(repoID int64, users bool, nodes []issueID) []river.InsertManyParams {
+	var leanIDs []string
+	var full []issueID
+	for _, n := range nodes {
+		if n.Comments.TotalCount == 0 {
+			leanIDs = append(leanIDs, n.ID)
+		} else {
+			full = append(full, n)
+		}
+	}
+	var jobs []river.InsertManyParams
+	for chunk := range slices.Chunk(leanIDs, issueBatchSize) {
+		jobs = append(jobs, jobkit.Job(FetchIssuesArgs{RepositoryID: repoID, NodeIDs: chunk, Lean: true, Users: users}))
+	}
+	var ids []string
+	weight := 0
+	flush := func() {
+		if len(ids) > 0 {
+			jobs = append(jobs, jobkit.Job(FetchIssuesArgs{RepositoryID: repoID, NodeIDs: ids, Users: users}))
+		}
+		ids, weight = nil, 0
+	}
+	for _, n := range full {
+		w := 1 + min(n.Comments.TotalCount, nestedPageSize)
+		if len(ids) > 0 && (len(ids) >= issueBatchSize || weight+w > issueBatchWeight) {
+			flush()
+		}
+		ids = append(ids, n.ID)
+		weight += w
+	}
+	flush()
+	return jobs
+}
+
+// pullRequestBatches bin-packs pull requests into FetchPullRequests batches by
+// nested weight, isolating mega-PRs into small/size-1 batches upfront and
+// grouping PRs with zero comments/reviews/threads into lean batches.
+func pullRequestBatches(repoID int64, users bool, nodes []pullRequestID) []river.InsertManyParams {
+	var lean, full []pullRequestID
+	for _, n := range nodes {
+		if n.Comments.TotalCount == 0 && n.Reviews.TotalCount == 0 && n.ReviewThreads.TotalCount == 0 {
+			lean = append(lean, n)
+		} else {
+			full = append(full, n)
+		}
+	}
+	var jobs []river.InsertManyParams
+	pack := func(items []pullRequestID, isLean bool) {
+		var ids []string
+		weight := 0
+		flush := func() {
+			if len(ids) > 0 {
+				jobs = append(jobs, jobkit.Job(FetchPullRequestsArgs{RepositoryID: repoID, NodeIDs: ids, Lean: isLean, Users: users}))
+			}
+			ids, weight = nil, 0
+		}
+		for _, n := range items {
+			w := 1 +
+				min(n.Comments.TotalCount, nestedPageSize) +
+				min(n.Commits.TotalCount, nestedPageSize) +
+				min(n.Reviews.TotalCount, nestedPageSize) +
+				3*min(n.ReviewThreads.TotalCount, reviewThreadPageSize)
+			if len(ids) > 0 && (len(ids) >= pullRequestBatchSize || weight+w > pullRequestBatchWeight) {
+				flush()
+			}
+			ids = append(ids, n.ID)
+			weight += w
+		}
+		flush()
+	}
+	pack(lean, true)
+	pack(full, false)
+	return jobs
 }
 
 // inCreationWindow keeps the nodes created in [since, until) from a page

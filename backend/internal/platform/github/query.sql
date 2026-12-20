@@ -377,7 +377,9 @@ WHERE release_github_id = $1
 ORDER BY github_created_at, github_node_id;
 
 -- name: ListRepositoryLogins :many
--- Every account the repository's mined GitHub data refers to.
+-- Every account the repository's mined GitHub data refers to that is either
+-- unmined or stale (older than stale_before), skipping accounts recently
+-- confirmed missing.
 SELECT DISTINCT l.login::text AS login
 FROM (
     SELECT r.owner_login AS login FROM github_repositories r WHERE r.repository_id = sqlc.arg(repository_id)
@@ -395,14 +397,80 @@ FROM (
     UNION ALL SELECT g.committer_login FROM github_commits g JOIN repository_commits rc ON rc.sha = g.sha WHERE rc.repository_id = sqlc.arg(repository_id)
 ) l
 WHERE l.login IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM github_users u
+      WHERE lower(u.login) = lower(l.login)
+        AND u.last_mined_at > sqlc.arg(stale_before)::timestamptz
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l.login)
+        AND m.checked_at > sqlc.arg(stale_before)::timestamptz
+  )
 ORDER BY 1;
 
 -- name: ListUnminedLogins :many
--- The given logins that have no github_users row yet.
+-- The given logins that have no github_users row yet and were not recently
+-- confirmed missing.
 SELECT DISTINCT l::text AS login
 FROM unnest(sqlc.arg(logins)::text[]) l
 WHERE NOT EXISTS (SELECT 1 FROM github_users u WHERE lower(u.login) = lower(l))
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l)
+        AND m.checked_at > now() - interval '7 days'
+  )
 ORDER BY 1;
+
+-- name: EnqueuePendingUsers :execrows
+-- Records unseen non-bot logins into the per-collection deduplicated pending
+-- set, skipping accounts already in github_users or recently confirmed missing.
+INSERT INTO github_pending_users (collection_id, login_lower, login)
+SELECT DISTINCT ON (lower(l)) sqlc.arg(collection_id)::bigint, lower(l), l
+FROM unnest(sqlc.arg(logins)::text[]) l
+WHERE NOT EXISTS (SELECT 1 FROM github_users u WHERE lower(u.login) = lower(l))
+  AND NOT EXISTS (
+      SELECT 1 FROM github_missing_users m
+      WHERE m.login_lower = lower(l)
+        AND m.checked_at > now() - interval '7 days'
+  )
+ORDER BY lower(l), l
+ON CONFLICT (collection_id, login_lower) DO NOTHING;
+
+-- name: CountPendingUsers :one
+SELECT count(*) FROM github_pending_users
+WHERE collection_id = sqlc.arg(collection_id);
+
+-- name: ClaimPendingUsers :many
+-- Atomically claims up to batch_limit pending logins for a collection's
+-- FetchUsers job.
+DELETE FROM github_pending_users p
+WHERE p.collection_id = sqlc.arg(collection_id)
+  AND p.login_lower IN (
+      SELECT s.login_lower FROM github_pending_users s
+      WHERE s.collection_id = sqlc.arg(collection_id)
+      ORDER BY s.enqueued_at, s.login_lower
+      FOR UPDATE SKIP LOCKED
+      LIMIT sqlc.arg(batch_limit)::integer
+  )
+RETURNING p.login;
+
+-- name: PruneOldPendingUsers :exec
+-- Cleans up stale pending rows left behind by canceled collections.
+DELETE FROM github_pending_users
+WHERE enqueued_at < now() - interval '24 hours';
+
+-- name: UpsertMissingUsers :exec
+-- Records logins that resolved to null / 404 so subsequent batches and runs
+-- skip them until the negative-cache TTL expires.
+INSERT INTO github_missing_users (login_lower, checked_at)
+SELECT DISTINCT lower(l), now()
+FROM unnest(sqlc.arg(logins)::text[]) l
+ON CONFLICT (login_lower) DO UPDATE SET checked_at = now();
+
+-- name: DeleteMissingUsers :exec
+DELETE FROM github_missing_users
+WHERE login_lower = ANY(sqlc.arg(logins_lower)::text[]);
 
 -- name: DeleteUserLoginConflicts :batchexec
 -- Logins are unique, but a login freed by a rename can be taken by another
