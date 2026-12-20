@@ -1,10 +1,12 @@
+import type { PlatformId } from "@/data";
+
 // Sources available in the application.
 export const sourceIds = ["github", "jira", "stackoverflow"] as const;
 
 // Sections of preview available for each source. GitHub's are every git and
-// GitHub dataset (backend-go architecture.md §9.2), in the order of the
-// sidebar, grouped by platform (sectionPreviewGroupsBySource); Jira's are
-// every Jira dataset.
+// GitHub dataset (backend architecture.md §9.2), in the order of the
+// sidebar, grouped by platform (sectionPreviewGroupsBySource); Jira's and
+// Stack Overflow's are every dataset of their platform.
 export const sectionPreviewIdsBySource = {
   github: [
     "repositories",
@@ -38,7 +40,7 @@ export const sectionPreviewIdsBySource = {
     "users",
     "sites",
   ],
-  stackoverflow: ["questions"],
+  stackoverflow: ["questions", "answers", "comments", "tags", "users"],
 } as const satisfies Record<SourceId, readonly string[]>;
 
 // Type representing source IDs.
@@ -55,6 +57,20 @@ export const sourceLabels: Record<SourceId, string> = {
   jira: "Jira",
   stackoverflow: "Stack Overflow",
 };
+
+// Labels for each backend platform, for data that names its platform (credentials,
+// data parts). A source can read several platforms (GitHub: git and github).
+export const platformLabels: Record<PlatformId, string> = {
+  git: "Git",
+  github: "GitHub",
+  gitlab: "GitLab",
+  jira: "Jira",
+  stackoverflow: "Stack Overflow",
+};
+
+export function platformLabel(platform: string) {
+  return platformLabels[platform as PlatformId] ?? platform;
+}
 
 // Labels for each source preview section, used in the UI.
 export const sectionPreviewLabelsBySource: {
@@ -94,6 +110,10 @@ export const sectionPreviewLabelsBySource: {
   },
   stackoverflow: {
     questions: "Questions",
+    answers: "Answers",
+    comments: "Comments",
+    tags: "Tags",
+    users: "Users",
   },
 };
 
@@ -172,21 +192,10 @@ export const sourceEntityLabels: Record<
   },
   stackoverflow: {
     title: "Tags",
-    description: "Every collected Stack Overflow tag and its questions.",
+    description:
+      "Every collected Stack Overflow tag and what was collected for it. Remove a tag with its data, or only part of it.",
   },
 };
-
-// Sources whose Go backend doesn't exist yet, with the reason shown in the UI.
-// They have no modules in registry.ts; their screens show a notice until
-// their collection jobs are ported (backend-go architecture.md §12).
-export const unavailableSourceReasons: Partial<Record<SourceId, string>> = {
-  stackoverflow:
-    "Stack Overflow mining isn't available in the new backend yet.",
-};
-
-export function isSourceAvailable(source: SourceId) {
-  return !(source in unavailableSourceReasons);
-}
 
 // Default source used when the application starts.
 export const defaultSourceId: SourceId = sourceIds[0];
@@ -197,33 +206,34 @@ export const defaultSectionPreviewIdBySource: {
 } = {
   github: "issues",
   jira: "issues",
-  stackoverflow: sectionPreviewIdsBySource.stackoverflow[0],
+  stackoverflow: "questions",
 };
 
 // maps id and label. useful for dropdowns and forms.
 export const sourceOptions = sourceIds.map((id) => ({
   id,
-  label: isSourceAvailable(id)
-    ? sourceLabels[id]
-    : `${sourceLabels[id]} (unavailable)`,
+  label: sourceLabels[id],
 }));
 
-// maps id and label for sections of preview of each source. useful for dropdowns and forms.
-export const sectionPreviewOptionsBySource = {
-  github: sectionPreviewIdsBySource.github.map((id) => ({
-    id,
-    label: sectionPreviewLabelsBySource.github[id],
-    group: sectionPreviewGroupsBySource.github?.[id],
-  })),
-  jira: sectionPreviewIdsBySource.jira.map((id) => ({
-    id,
-    label: sectionPreviewLabelsBySource.jira[id],
-  })),
-  stackoverflow: sectionPreviewIdsBySource.stackoverflow.map((id) => ({
-    id,
-    label: sectionPreviewLabelsBySource.stackoverflow[id],
-  })),
-} as const satisfies {
+// maps id, label and sidebar group for sections of preview of each source.
+// useful for dropdowns and forms.
+export const sectionPreviewOptionsBySource = Object.fromEntries(
+  sourceIds.map((source) => {
+    const groups = sectionPreviewGroupsBySource[source] as
+      | Record<string, string>
+      | undefined;
+    const labels = sectionPreviewLabelsBySource[source] as Record<string, string>;
+    return [
+      source,
+      (sectionPreviewIdsBySource[source] as readonly string[]).map((id) => ({
+        id,
+        label: labels[id],
+        group: groups?.[id],
+      })),
+    ];
+  }),
+  // Object.fromEntries loses the per-source key types the maps above check.
+) as unknown as {
   [S in SourceId]: readonly {
     id: SectionPreviewIdBySource[S];
     label: string;

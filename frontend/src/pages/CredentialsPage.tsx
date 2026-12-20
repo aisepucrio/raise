@@ -28,14 +28,7 @@ import {
   type PlatformId,
   type PlatformInfo,
 } from "@/data";
-
-const PLATFORM_LABELS: Record<string, string> = {
-  git: "Git",
-  github: "GitHub",
-  gitlab: "GitLab",
-  jira: "Jira",
-  stackoverflow: "Stack Overflow",
-};
+import { platformLabel } from "@/sources";
 
 const STATUS_COLORS: Record<Credential["status"], string> = {
   active: "--color-teal",
@@ -69,7 +62,7 @@ function describeQuota(credential: Credential) {
 }
 
 // The lab-wide pool of platform tokens that mining jobs lease from
-// (backend-go architecture.md §7). Researchers see it; admins manage it.
+// (backend architecture.md §7). Researchers see it; admins manage it.
 // Secrets are sent once, encrypted by the API, and never returned.
 export default function CredentialsPage() {
   const { data: currentUser } = useMeQuery();
@@ -210,7 +203,7 @@ export default function CredentialsPage() {
           >
             {platforms.map((p) => (
               <option key={p.id} value={p.id}>
-                {PLATFORM_LABELS[p.id] ?? p.id}
+                {platformLabel(p.id)}
                 {isMined(p) ? "" : " (not mined yet)"}
               </option>
             ))}
@@ -332,7 +325,7 @@ export default function CredentialsPage() {
                 const color = `var(${STATUS_COLORS[credential.status] ?? "--color-steel"})`;
                 return (
                   <TableRow key={credential.id}>
-                    <TableCell>{PLATFORM_LABELS[credential.platform] ?? credential.platform}</TableCell>
+                    <TableCell>{platformLabel(credential.platform)}</TableCell>
                     <TableCell className="font-medium">{credential.label}</TableCell>
                     <TableCell className="max-w-64 whitespace-normal wrap-break-word">
                       {describeFields(credential)}

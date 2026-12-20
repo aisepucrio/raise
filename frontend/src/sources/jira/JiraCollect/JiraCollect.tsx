@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import {
   CollectActions,
@@ -11,17 +11,18 @@ import { FormDateSelector, FormInput } from "@/components/form";
 import { InlineErrorAlert } from "@/components/inline-error-alert";
 import { SelectionButton } from "@/components/selection-button";
 import { StartEndDateFilter } from "@/components/start-end-datefilter";
-import { WarningBox } from "@/components/warning-box";
 import {
   getQueryErrorMessage,
-  hasRole,
-  useCredentialsQuery,
   useJiraProjectsQuery,
   useJiraSitesQuery,
-  useMeQuery,
   useStartCollectionMutation,
 } from "@/data";
 import { runCollectWithFeedback } from "@/sources/shared/CollectShared";
+import {
+  CollectRoleNotice,
+  MissingCredentialNotice,
+  useCollectAccess,
+} from "@/sources/shared/CollectNotices";
 import JiraCollectModal from "./JiraCollectModal";
 import {
   buildJiraCollectionParameters,
@@ -35,17 +36,14 @@ function joinList(items: string[]) {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-// Starts a `jira` collection (backend-go architecture.md §4.4): the issues
+// Starts a `jira` collection (backend architecture.md §4.4): the issues
 // of one or more projects of one Jira Cloud site, with their comments,
 // changelogs, worklogs, links and sprints, and optionally their
 // development-panel commits.
 export default function JiraCollect() {
   const navigate = useNavigate();
   const collectMutation = useStartCollectionMutation();
-  const { data: currentUser } = useMeQuery();
-  const canCollect = hasRole(currentUser?.role, "researcher");
-  const isAdmin = hasRole(currentUser?.role, "admin");
-  const credentialsQuery = useCredentialsQuery({ enabled: canCollect });
+  const { canCollect, hasCredential } = useCollectAccess("jira");
   const sitesQuery = useJiraSitesQuery();
   const projectsQuery = useJiraProjectsQuery();
 
@@ -92,10 +90,7 @@ export default function JiraCollect() {
     if (projectsQuery.isError) void projectsQuery.refetch();
   }
 
-  const hasJiraToken = (credentialsQuery.data ?? []).some(
-    (c) => c.platform === "jira" && c.status === "active",
-  );
-  const showTokenWarning = credentialsQuery.isSuccess && !hasJiraToken;
+  const showTokenWarning = hasCredential === false;
 
   function handleAddProject(key: string, fromSite?: string) {
     if (fromSite) setSite(fromSite);
@@ -150,12 +145,7 @@ export default function JiraCollect() {
           onAddClick={() => setIsAddModalOpen(true)}
         />
 
-        {!canCollect && currentUser ? (
-          <WarningBox
-            variant="warning"
-            text="Your role (viewer) can read data but not start collections. Ask an admin for the researcher role."
-          />
-        ) : null}
+        <CollectRoleNotice />
 
         <section className="space-y-2">
           <FormInput
@@ -232,28 +222,7 @@ export default function JiraCollect() {
         </section>
 
         {showTokenWarning ? (
-          <div className="space-y-1">
-            <WarningBox
-              variant="warning"
-              text="There's no working Jira token yet, so the collection would fail."
-            />
-            <p className="text-xs text-(--color-secondary-muted)">
-              {isAdmin ? (
-                <>
-                  Add one under{" "}
-                  <Link
-                    to="/credentials?source=jira"
-                    className="font-semibold underline"
-                  >
-                    Credentials
-                  </Link>
-                  .
-                </>
-              ) : (
-                "Ask an admin to add one under Credentials."
-              )}
-            </p>
-          </div>
+          <MissingCredentialNotice text="There's no working Jira token yet, so the collection would fail." />
         ) : null}
 
         <section className="space-y-3">

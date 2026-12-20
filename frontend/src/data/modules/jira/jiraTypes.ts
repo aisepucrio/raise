@@ -45,7 +45,7 @@ export type JiraProjectRef = {
   jiraId: string;
 };
 
-// Parameters of a `jira` collection (backend-go architecture.md §4.4): the
+// Parameters of a `jira` collection (backend architecture.md §4.4): the
 // issues of one or more projects of one site.
 export type JiraCollectionParameters = {
   site: string;

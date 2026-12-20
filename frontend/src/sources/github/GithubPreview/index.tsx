@@ -7,7 +7,7 @@ import {
 } from "@/sources/shared/DatasetPreview";
 
 type GithubPreviewSection = {
-  // The Go dataset behind the section: `git` for the repository's own
+  // The API dataset behind the section: `git` for the repository's own
   // history, `github` for what GitHub adds.
   platform: "git" | "github";
   dataset: string;
@@ -19,7 +19,7 @@ type GithubPreviewSection = {
   dateBounds?: true;
 };
 
-// Every git and GitHub dataset (backend-go README, Previews and exports).
+// Every git and GitHub dataset (backend README, Previews and exports).
 const sections: Record<SectionPreviewIdBySource["github"], GithubPreviewSection> = {
   repositories: { platform: "git", dataset: "repositories", itemsLabel: "repositories" },
   commits: { platform: "git", dataset: "commits", itemsLabel: "commits", dateBounds: true },

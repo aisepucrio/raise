@@ -1,4 +1,4 @@
-import { Navigate, createBrowserRouter } from "react-router-dom";
+import { createBrowserRouter } from "react-router-dom";
 
 import Layout from "./layout";
 import NotFound from "./pages/NotFound";
@@ -41,7 +41,6 @@ export const router = createBrowserRouter([
             ),
           },
           // The users screen's old path, kept for bookmarks.
-          { path: "register", element: <Navigate to="/users" replace /> },
           {
             // What the selected source mines from (repositories, projects,
             // tags). Removes mined data for everyone, so admins only.

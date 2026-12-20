@@ -1,6 +1,6 @@
 import axios from "axios";
 
-// The Go API authenticates with a session cookie and only accepts browser
+// The API authenticates with a session cookie and only accepts browser
 // writes from its own origin, so requests go to the frontend's origin
 // (proxied to the API by Vite in development and nginx in production).
 export const api = axios.create({

@@ -1,4 +1,4 @@
-// Platforms of the Go API (`GET /api/platforms`). A frontend source can read
+// Platforms of the API (`GET /api/platforms`). A frontend source can read
 // several: the GitHub screens combine `git` (commits) and `github`.
 export type PlatformId = "git" | "github" | "gitlab" | "jira" | "stackoverflow";
 
@@ -31,6 +31,14 @@ export const endpoints = {
     `/api/jira/sites/${siteId}/projects/${encodeURIComponent(jiraId)}/data`,
   jiraProjectDataPart: (siteId: number, jiraId: string, key: string) =>
     `/api/jira/sites/${siteId}/projects/${encodeURIComponent(jiraId)}/data/${encodeURIComponent(key)}`,
+
+  // ==> STACK OVERFLOW TAGS (listed through Stack Overflow's `tags` dataset)
+  stackoverflowTag: (tag: string) =>
+    `/api/stackoverflow/tags/${encodeURIComponent(tag)}`,
+  stackoverflowTagData: (tag: string) =>
+    `/api/stackoverflow/tags/${encodeURIComponent(tag)}/data`,
+  stackoverflowTagDataPart: (tag: string, key: string) =>
+    `/api/stackoverflow/tags/${encodeURIComponent(tag)}/data/${encodeURIComponent(key)}`,
 
   // ==> DASHBOARDS (every platform with `has_dashboard`)
   dashboard: (platform: PlatformId) => `/api/${platform}/dashboard`,

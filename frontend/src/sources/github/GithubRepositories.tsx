@@ -31,12 +31,12 @@ import {
   TypedDeleteModal,
   confirmRemovePart,
   formatCount,
-  platformLabel,
   resolveDestructiveBlockReason,
 } from "@/sources/shared/DataManagement";
+import { platformLabel } from "@/sources";
 
 // The GitHub source's entities page (/entities?source=github): registered
-// repositories and what was mined for each (backend-go README,
+// repositories and what was mined for each (backend README,
 // Managing repositories). Admins remove a repository with everything mined
 // for it, or one part of its data. Commits are shared between forks, so
 // items another repository also contains are kept for it.

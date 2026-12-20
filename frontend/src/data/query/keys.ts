@@ -15,22 +15,26 @@ export const queryKeys = {
   users: {
     all: ["users"] as const,
   },
-  // Go platform data, keyed by platform rather than frontend source: the
-  // GitHub screens read both `git` and `github`.
+  // Everything mined, under one prefix (`mined.all`) that is invalidated
+  // when a collection settles or data is removed, so no list of platforms
+  // has to be kept in step. Backend platform data is keyed by platform rather
+  // than frontend source: the GitHub screens read both `git` and `github`.
+  mined: { all: ["mined"] as const },
   dashboard: {
-    all: ["dashboard"] as const,
+    all: ["mined", "dashboard"] as const,
     cards: (platform: string, params?: unknown) =>
-      ["dashboard", platform, "cards", params ?? null] as const,
+      ["mined", "dashboard", platform, "cards", params ?? null] as const,
     graph: (platform: string, params?: unknown) =>
-      ["dashboard", platform, "graph", params ?? null] as const,
+      ["mined", "dashboard", platform, "graph", params ?? null] as const,
     dateRange: (platform: string, params?: unknown) =>
-      ["dashboard", platform, "date-range", params ?? null] as const,
+      ["mined", "dashboard", platform, "date-range", params ?? null] as const,
   },
   datasets: {
-    all: ["datasets"] as const,
-    catalogue: (platform: string) => ["datasets", platform, "catalogue"] as const,
+    all: ["mined", "datasets"] as const,
+    catalogue: (platform: string) =>
+      ["mined", "datasets", platform, "catalogue"] as const,
     preview: (platform: string, dataset: string, params?: unknown) =>
-      ["datasets", platform, "preview", dataset, params ?? null] as const,
+      ["mined", "datasets", platform, "preview", dataset, params ?? null] as const,
   },
   collections: {
     // Prefix used to invalidate everything related to collections.
@@ -38,18 +42,23 @@ export const queryKeys = {
     list: () => ["collections", "list"] as const,
     errors: (id: number) => ["collections", "errors", id] as const,
   },
+  // Platform-specific lists and data-management views of mined data.
   repositories: {
-    all: ["repositories"] as const,
-    data: (id: number) => ["repositories", "data", id] as const,
+    all: ["mined", "repositories"] as const,
+    data: (id: number) => ["mined", "repositories", "data", id] as const,
   },
-  // Jira sites and projects, and what was mined for each project.
   jira: {
-    all: ["jira"] as const,
-    sites: () => ["jira", "sites"] as const,
-    projects: () => ["jira", "projects"] as const,
-    siteUsers: (siteId: number) => ["jira", "site-users", siteId] as const,
+    all: ["mined", "jira"] as const,
+    sites: () => ["mined", "jira", "sites"] as const,
+    projects: () => ["mined", "jira", "projects"] as const,
+    siteUsers: (siteId: number) => ["mined", "jira", "site-users", siteId] as const,
     projectData: (siteId: number, jiraId: string) =>
-      ["jira", "project-data", siteId, jiraId] as const,
+      ["mined", "jira", "project-data", siteId, jiraId] as const,
+  },
+  stackoverflow: {
+    all: ["mined", "stackoverflow"] as const,
+    tags: () => ["mined", "stackoverflow", "tags"] as const,
+    tagData: (tag: string) => ["mined", "stackoverflow", "tag-data", tag] as const,
   },
   platforms: {
     all: ["platforms"] as const,

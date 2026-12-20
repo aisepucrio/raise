@@ -12,23 +12,22 @@ working tree.
 
 | Path | What it is |
 |---|---|
-| `backend-go/` | The Go backend: a rewrite of `backend/` using River jobs and the huma HTTP API. New backend work goes here. |
-| `backend/` | The legacy Django/Celery backend. Treat it as reference for porting miners; don't add features to it. |
+| `backend/` | The Go backend: River jobs on Postgres and the huma HTTP API. |
 | `frontend/` | The React/Vite frontend. |
 
 ## Before writing backend code: read the design docs
 
-When working in `backend-go/`, read these first and follow them:
+When working in `backend/`, read these first and follow them:
 
-- **[backend-go/architecture.md](backend-go/architecture.md):** how the code
+- **[backend/architecture.md](backend/architecture.md):** how the code
   is organised. It covers platforms as vertical slices, the import rules,
   job conventions (small, idempotent, transactional fan-out), credentials,
   auth, and the HTTP layer.
-- **[backend-go/database.md](backend-go/database.md):** every table and
+- **[backend/database.md](backend/database.md):** every table and
   column, the **naming conventions**, and the **planned** schema for platforms
   that aren't implemented yet. When you implement a planned table, start from
   its design there.
-- **[backend-go/README.md](backend-go/README.md):** how to run, test and
+- **[backend/README.md](backend/README.md):** how to run, test and
   deploy.
 
 The names you choose matter most. Platform timestamps are prefixed with the
@@ -45,35 +44,34 @@ When working in `frontend/`, read these first and follow them:
   development commands, validation limits, routes, and deployment.
 - **[frontend/ARCHITECTURE.md](frontend/ARCHITECTURE.md):** code organisation,
   routing and state, data access and caching, current API contracts, known
-  gaps, and the Go backend migration checklist.
+  gaps, and planned work.
 
-The frontend talks to `backend-go/` only, through the same origin (the Vite
-dev proxy or nginx). When frontend work touches the API, also read the Go
+The frontend talks to `backend/` only, through the same origin (the Vite
+dev proxy or nginx). When frontend work touches the API, also read the
 backend docs above and check its published OpenAPI contract; distinguish
-implemented behaviour from planned work. The frontend shows Stack Overflow
-as unavailable: it has no Go backend yet.
+implemented behaviour from planned work.
 
 ## Keep the docs up to date
 
 These documents are part of the code. Update them **in the same change** as the
 code they describe:
 
-- **database.md:**
+- **backend/database.md:**
   - Any migration that adds, changes or removes a table or column.
   - Implementing a planned (📝) table: move it to ✅ with its migration file
     and final columns.
   - A changed design for a planned table.
-- **architecture.md:**
+- **backend/architecture.md:**
   - New packages, interfaces, job patterns or dependency rules.
   - Changes to the platform contracts, credentials, auth or the HTTP
     conventions.
   - Moving items in the status/TODO section.
-- **README.md:** new commands, configuration variables, endpoints or
+- **backend/README.md:** new commands, configuration variables, endpoints or
   deployment steps.
 - **frontend/README.md:** changes to frontend setup, commands, configuration,
   routes, validation, or serving/deployment.
 - **frontend/ARCHITECTURE.md:** changes to frontend structure, source modules,
-  routing/state, API contracts, caching, or migration status. Update known gaps
+  routing/state, API contracts, caching, or status. Update known gaps
   and planned work as they are resolved or implemented.
 
 If code and docs disagree, either fix the code to match the docs, or update
@@ -90,7 +88,7 @@ How to write them:
   design and why it is that way, then point to the code location
   (`internal/platform/jira/jobs.go`) so readers can find the detail.
 
-## Working in backend-go
+## Working in backend
 
 - Database changes:
   - Migrations in `internal/db/migrations/` are grouped one per module
@@ -110,7 +108,7 @@ How to write them:
   its code (e.g. `internal/platform/github/github_test.go`), in the same
   package, with larger fixtures in `testdata/`. Don't add `tests/`
   folders or extra `_test.go` files. See architecture.md §2.1.
-- Before finishing, run from `backend-go/`:
+- Before finishing, run from `backend/`:
 
   ```sh
   make generate   # if queries or migrations changed; generated code must be committed

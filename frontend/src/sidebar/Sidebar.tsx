@@ -16,7 +16,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   defaultSectionPreviewIdBySource,
   isSectionPreviewFolded,
-  isSourceAvailable,
   sourceEntityLabels,
   sectionPreviewOptionsBySource,
   sourceOptions,
@@ -158,14 +157,13 @@ export default function Sidebar() {
   };
 
   // Preview subitems are derived dynamically from the selected source.
-  // Unavailable sources have no sections to preview. Less used sections are
-  // folded under a "Show N more" toggle, which stays open while one of them
+  // Less used sections are folded under a "Show N more" toggle, which stays open while one of them
   // is the current page so it stays visible.
   const previewOptions: readonly {
     id: string;
     label: string;
     group?: string;
-  }[] = isSourceAvailable(source) ? sectionPreviewOptionsBySource[source] : [];
+  }[] = sectionPreviewOptionsBySource[source];
   const isFolded = (id: string) =>
     isSectionPreviewFolded(source, id as typeof section);
   const foldedCount = previewOptions.filter((o) => isFolded(o.id)).length;

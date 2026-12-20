@@ -36,9 +36,9 @@ import {
   TypedDeleteModal,
   confirmRemovePart,
   formatCount,
-  platformLabel,
   resolveDestructiveBlockReason,
 } from "@/sources/shared/DataManagement";
+import { platformLabel } from "@/sources";
 
 // A project's ID in the URL and the Jira dashboard: `<site_id>:<jira_id>`.
 function toProjectId({ siteId, jiraId }: JiraProjectRef) {
@@ -57,7 +57,7 @@ function hostOf(site: { base_url: string }) {
 }
 
 // The Jira source's entities page (/entities?source=jira): mined projects,
-// grouped by site, and what was mined for each (backend-go architecture.md
+// grouped by site, and what was mined for each (backend architecture.md
 // §4.4). Admins remove a project with everything mined for it, one part of
 // its data, or a whole site with its projects and users. Links and sprints
 // that issues of other projects also have are kept for them.

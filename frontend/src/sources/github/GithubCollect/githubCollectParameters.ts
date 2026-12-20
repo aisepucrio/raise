@@ -7,7 +7,7 @@ import {
 
 // What a GitHub collection can mine. `git_commits` and `git_diffs` come from
 // the repository itself (cloned locally, no token needed); the rest are
-// GitHub resources, which need a GitHub credential (backend-go README, Mining
+// GitHub resources, which need a GitHub credential (backend README, Mining
 // a repository).
 export type GithubCollectType = "git_commits" | "git_diffs" | GithubResource;
 

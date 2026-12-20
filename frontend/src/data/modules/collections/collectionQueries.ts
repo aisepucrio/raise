@@ -55,11 +55,8 @@ export function useStartCollectionMutation() {
     mutationFn: (body: StartCollectionBody) => collectionService.start(body),
     onSuccess: () => {
       void invalidateCollectionQueries(queryClient);
-      // A collection can register repositories or Jira sites.
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.repositories.all,
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.jira.sites() });
+      // A collection can register entities (repositories, Jira sites).
+      void invalidateMinedDataQueries(queryClient);
     },
   });
 }

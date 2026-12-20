@@ -1,8 +1,8 @@
 # Raise frontend architecture
 
-This document describes the frontend **as implemented**. It talks to the Go
-backend in [`backend-go/`](../backend-go/); section 5 lists the contracts it
-uses and section 9 what is still to migrate. For setup, commands, and serving,
+This document describes the frontend **as implemented**. It talks to the
+backend in [`backend/`](../backend/); section 5 lists the contracts it
+uses and section 9 the planned work. For setup, commands, and serving,
 see [README.md](README.md).
 
 ## 1. Stack and runtime
@@ -37,18 +37,19 @@ in Vite, TypeScript, and Vitest.
 
 | Path | Responsibility |
 |---|---|
-| `src/pages/` | Route shells; select source UI modules. `JobsPage` (collections), `LoginPage`, `UsersPage` (user management), `CredentialsPage`, `ChangePasswordPage` and `SourceUnavailable` are source-independent. |
+| `src/pages/` | Route shells; select source UI modules. `JobsPage` (collections), `LoginPage`, `UsersPage` (user management), `CredentialsPage` and `ChangePasswordPage` are source-independent. |
 | `src/auth/` | `RequireAuth` (session guard, 401 redirect) and `RequireRole`. |
 | `src/sidebar/` | Navigation in two groups: **Platform** (the source selector and the screens it scopes: Overview, Collect, Preview and the entities page, named by the source: Repositories, Projects, Tags; each is a generic shell over the source's modules in `registry.ts`) and **System** (Jobs, Credentials, Users, which don't depend on the source). Also query-string normalisation, current user, password and logout. Preview lists a source's main sections and folds the rest (`foldedSectionPreviewIdsBySource`) under a "Show N more" toggle, which stays open while a folded section is the current page. On wide screens the navigation scrolls on its own and the account footer stays pinned; on narrow screens the whole sidebar scrolls within the top 45% of the viewport. |
-| `src/sources/index.ts` | Source IDs, labels, preview sections, defaults, unavailable sources, and related types/options. |
-| `src/sources/registry.ts` | Map source and preview-section IDs to React components. |
+| `src/sources/index.ts` | Source IDs, source and backend platform labels (`platformLabel`), preview sections, defaults, and related types/options. |
+| `src/sources/registry.ts` | Map source and preview-section IDs to React components, and backend platforms to the describers of their collections (`collectionDescribers`, for Jobs). |
 | `src/sources/github/` | GitHub's overview, collect, preview and repositories UI. |
-| `src/sources/jira/` | Jira's overview, collect, preview and projects UI. Stack Overflow has no modules yet and shows a notice (section 9). |
-| `src/sources/shared/` | Shared screen helpers: selectors, Go dashboard adapters, collection feedback, GitHub and Jira URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
+| `src/sources/jira/` | Jira's overview, collect, preview and projects UI. |
+| `src/sources/stackoverflow/` | Stack Overflow's overview, collect, preview and tags UI. |
+| `src/sources/shared/` | Shared screen helpers: selectors, Go dashboard adapters, collection feedback and describers (`CollectShared.ts`), the collect forms' role and missing-credential notices (`CollectNotices.tsx`), GitHub, Jira and Stack Overflow URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
 | `src/data/api/` | Axios transport (`apiClient.ts`) and the central endpoint catalogue (`endpoints.ts`). |
 | `src/data/query/` | Query client, cache keys, invalidation, and error-message extraction. |
-| `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira}/` | Go API modules: types, services, and query/mutation hooks. They are keyed by Go platform (`git`, `github`, `jira`), not frontend source. `repositories` and `jira` hold the data-management endpoints. |
-| `src/data/modules/shared.ts` | Shared types (Go dashboards, huma errors) and date helpers. |
+| `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira,stackoverflow}/` | API modules: types, services, and query/mutation hooks. They are keyed by backend platform (`git`, `github`, `jira`, `stackoverflow`), not frontend source. `repositories`, `jira` and `stackoverflow` hold the data-management endpoints. |
+| `src/data/modules/shared.ts` | Shared types (API dashboards, huma errors) and date helpers. |
 | `src/data/index.ts` | Public data-layer entry point for UI imports (`@/data`). |
 | `src/components/` | Reusable primitives and composed overview/collect/preview components, usually with stories and barrel exports. |
 | `src/lib/` | Theme context, source/section resolver, and utilities such as `cn`. |
@@ -83,20 +84,15 @@ fall back to `index.html` for client routes.
 | `/preview` | `PreviewPage` selects `sourceSectionPreviewUiModules[source][section]`. |
 | `/jobs` | `JobsPage`, independent of selected source. |
 | `/credentials` | `CredentialsPage` inside `RequireRole role="researcher"` (the API lists credentials to researchers); add, test and delete controls render for admins only. |
-| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub: `GithubRepositories`, the selected repository in the URL as `?repository=<id>`; Jira: `JiraProjects`, as `?project=<site_id>:<jira_id>`). Sources without the module show `SourceUnavailable`. The sidebar lists it in the Platform group, to admins only. |
-| `/users` | `UsersPage` inside `RequireRole role="admin"`; the sidebar shows it to admins only. The old `/register` path redirects here. |
+| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub: `GithubRepositories`, the selected repository in the URL as `?repository=<id>`; Jira: `JiraProjects`, as `?project=<site_id>:<jira_id>`; Stack Overflow: `StackOverflowTags`, as `?tag=<name>`). The sidebar lists it in the Platform group, to admins only. |
+| `/users` | `UsersPage` inside `RequireRole role="admin"`; the sidebar shows it to admins only. |
 | `/password` | `ChangePasswordPage`, for every role; opened from the lock button beside **Log out**. |
-
-For an unavailable source (`unavailableSourceReasons` in `src/sources/index.ts`),
-the Overview, Collect and Preview pages render `SourceUnavailable` instead of
-the source module, the source selector labels it "(unavailable)", and Preview
-lists no sections.
 
 | Source | Preview sections (default) |
 |---|---|
 | `github` | Git: `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs`; GitHub: `github-repositories`, `issues`, `issue-comments`, `issue-events`, `pull-requests`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `github-commits`, `releases`, `release-assets`, `users` (`issues`) |
 | `jira` | Every Jira dataset: `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users`, `sites`; `issue-sprints`, `issue-commits` and `sites` are folded (`issues`) |
-| `stackoverflow` | `questions` (planned; no modules yet) |
+| `stackoverflow` | Every Stack Overflow dataset: `questions`, `answers`, `comments`, `tags`, `users` (`questions`) |
 
 `sectionPreviewGroupsBySource` gives each section a group heading ("Git",
 "GitHub"); the sidebar shows a heading before the first section of each
@@ -136,7 +132,7 @@ returns `res.data`, so services receive the response body. Rejections become
 registered by `RequireAuth`. `apiUrl(path, params)` builds same-origin URLs
 for plain links (exports, API docs).
 
-Each Go module follows this pattern:
+Each API module follows this pattern:
 
 - `*Types.ts`: request/response contracts, handwritten from the OpenAPI spec.
 - `*Service.ts`: endpoint calls; read calls accept `AbortSignal`.
@@ -145,13 +141,15 @@ Each Go module follows this pattern:
 - `src/data/index.ts` exposes the UI-facing API.
 
 The query client retries failed reads once (not 401s from `/auth/me`), keeps
-data fresh for 30 seconds, and disables refetch on window focus. Cache keys
-for Go data are grouped by platform:
+data fresh for 30 seconds, and disables refetch on window focus. Everything
+mined (dashboards, datasets and each platform's lists and data views) sits
+under one `mined` prefix, grouped by platform:
 
 ```ts
 ["auth", "me"]
-["dashboard", "github", "cards", params]
-["datasets", "git", "preview", "commits", params]
+["mined", "dashboard", "github", "cards", params]
+["mined", "datasets", "git", "preview", "commits", params]
+["mined", "jira", "projects"]
 ["collections", "list"]
 ```
 
@@ -159,9 +157,11 @@ Preview hooks use `keepPreviousData` during page/filter changes. Dataset
 definitions (`GET /api/{platform}/preview`) are cached for an hour.
 
 `useCollectionsQuery` polls every five seconds while a collection is running.
-When a running collection settles, it invalidates the dashboard, dataset and
-repository caches, so screens show what was mined. Starting a collection
-invalidates collections and repositories (a collection can register them).
+When a running collection settles, and when data is removed, it invalidates
+the `mined` prefix (`invalidateMinedDataQueries`), so screens show what was
+mined without a list of platforms to keep in step. Starting a collection
+invalidates collections and `mined` too (a collection can register
+repositories or Jira sites).
 
 `getQueryErrorMessage` reads huma's problem details (`detail`, plus
 `errors[].location: message` on validation failures), then nested
@@ -169,12 +169,12 @@ invalidates collections and repositories (a collection can register them).
 use inline errors and/or shared toast helpers. Login and Register map 401 and
 409 to specific messages.
 
-## 5. Go API contract
+## 5. API contract
 
 [`endpoints.ts`](src/data/api/endpoints.ts) is the route catalogue. The
 running API's `/api/openapi.json` and `/api/docs` are the reference; the
-backend's [README](../backend-go/README.md) and
-[architecture](../backend-go/architecture.md) §9 describe them. Field names
+backend's [README](../backend/README.md) and
+[architecture](../backend/architecture.md) §9 describe them. Field names
 are the database column names (`github_created_at`, `first_mined_at`, ...).
 
 | Operation | Method and path | Used by |
@@ -197,6 +197,8 @@ are the database column names (`github_created_at`, `first_mined_at`, ...).
 | Jira sites and projects | `GET /api/jira/preview/sites` and `…/projects` (every page); `GET /api/jira/preview/users?site_id=&limit=1` (`count`, for the site delete dialog) | Collect (known sites and projects), Projects |
 | Jira project data | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`; `DELETE …/data/{key}` (admin; returns what remains); `DELETE /api/jira/sites/{site_id}/projects/{jira_id}` and `DELETE /api/jira/sites/{site_id}` (admin; 204) | Projects |
 | Delete repository | `DELETE /api/repositories/{id}` (admin; 204) | Repositories |
+| Stack Overflow tags | `GET /api/stackoverflow/preview/tags?sort=name` (every page) | Collect (known tags), Tags |
+| Stack Overflow tag data | `GET /api/stackoverflow/tags/{tag}/data`; `DELETE …/data/{key}` (admin; returns what remains); `DELETE /api/stackoverflow/tags/{tag}` (admin; 204) | Tags |
 
 ### Overview
 
@@ -226,6 +228,13 @@ unscoped, issues, open and resolved issues, comments, reporters, time spent)
 and its `activity` graph. Its window applies to when issues and comments were
 created.
 
+The Stack Overflow overview is built the same way on the `stackoverflow`
+dashboard, scoped to a tag (by name): its cards (tags when unscoped,
+questions, answered questions, answers, accepted answers, comments,
+participants) and its `activity` graph. Its window applies to when
+questions, answers and comments were created; the date bounds are the
+questions'.
+
 ### Preview and export
 
 Each GitHub section is one dataset, defined in
@@ -234,9 +243,10 @@ section ID is the dataset's name, except `github-repositories` (`github`
 `repositories`) and `github-commits` (`github` `commits`), whose names git's
 datasets already use. Every other section under "Git" is a `git` dataset and
 every one under "GitHub" a `github` dataset. Issues exclude pull requests;
-pull requests include their conversation side. Jira's sections
-([`JiraPreview.tsx`](src/sources/jira/JiraPreview.tsx)) are its datasets,
-by name. Each section is its own component, so switching sections starts
+pull requests include their conversation side. Jira's and Stack Overflow's sections
+([`JiraPreview.tsx`](src/sources/jira/JiraPreview.tsx),
+[`StackOverflowPreview.tsx`](src/sources/stackoverflow/StackOverflowPreview.tsx))
+are their datasets, by name. Each section is its own component, so switching sections starts
 with fresh filters and cursors.
 
 Every section renders [`DatasetPreview`](src/sources/shared/DatasetPreview.tsx),
@@ -246,13 +256,16 @@ column, and the search input only when at least one column is `searchable`,
 so it never sends a parameter the dataset rejects (a 422). The date
 picker is bounded by the dashboard's date range only on sections whose time
 column that range describes (`dateBounds`: git's commits, files and diffs;
-GitHub's issues, pull requests and releases; Jira's issues); elsewhere, such
+GitHub's issues, pull requests and releases; Jira's issues; Stack Overflow's
+questions); elsewhere, such
 as comments created after the last issue, bounds would hide valid dates, so
 the picker is unrestricted. The
 entity filter's options are the platform dashboard's `entities`, and the
-source says how to apply one (`DatasetEntityFilter`): a repository is
-`repository_id=`; a Jira project (`<site_id>:<jira_id>`) is
-`site_id=&project_jira_id=`, on the datasets that have both columns.
+source says how to apply one (`DatasetEntityFilter`): a
+repository is `repository_id=`; a Jira project (`<site_id>:<jira_id>`) is
+`site_id=&project_jira_id=`, on the datasets that have both columns; a
+Stack Overflow tag is `tag_names=` (rows whose tags, or their question's,
+contain it) on questions, answers and comments.
 Requests send `limit` and `cursor` (see below), `search` (when searchable), `sort` (`col` or
 `-col`, three-state), `since`/`until` (`YYYY-MM-DD`, until exclusive) and
 the entity's columns. Columns the catalogue
@@ -347,13 +360,38 @@ Jira's collect form (`JiraCollect`) starts a `jira` collection, built by
 - With no `active` Jira credential, the form warns that the collection would
   fail.
 
+Stack Overflow's collect form (`StackOverflowCollect`) starts a
+`stackoverflow` collection, built by `buildStackOverflowCollectionParameters`
+(`stackoverflowCollectParameters.ts`, unit-tested):
+
+```json
+{"platform": "stackoverflow", "parameters": {
+  "tags": ["go", "rust"], "created_since": "2024-01-01T00:00:00Z",
+  "created_until": "2025-01-01T00:00:00Z", "since": "2025-06-01T00:00:00Z",
+  "users": true}}
+```
+
+- **Tags** are added by name, several at once (commas or spaces,
+  `[brackets]` allowed), or by a Stack Overflow tag URL
+  (`parseStackOverflowTagUrl`); they are lower-cased and checked against the
+  API's pattern, and the dialog offers the tags Raise already has. Collect
+  stays disabled beyond the API's 100 tags.
+- **Questions** are always collected with answers and comments. Optional:
+  "User profiles" (`users`), the creation window and "Only refresh questions
+  bumped since" (`since`), whose hint says what it misses.
+- With no `active` Stack Overflow credential, the form warns that the
+  collection would fail.
+
 ### Jobs (collections)
 
 Rows are collections, newest first (the list returns a bare array; the page
-loads up to 1,000 and paginates in memory). Each shows its repositories
-(URLs and `repository_ids`, named from git's `repositories` dataset) or, for
-Jira, its site and project keys, what it mines (Jira: issue types, dates and
-linked commits), its creation time, progress (`jobs_done`/`jobs_expected`, plus failed
+loads up to 1,000 and paginates in memory). The page knows no platform: each
+source registers a `CollectionDescriber` per backend platform it starts
+collections on (`sourceUiModules[…].collections`; GitHub's describes `git`
+collections, naming `repository_ids` from git's `repositories` dataset), and
+a collection of a platform no source describes shows its raw parameters.
+Each row shows what the collection covers (repositories, a Jira site's
+projects, Stack Overflow tags), what it mines, its creation time, progress (`jobs_done`/`jobs_expected`, plus failed
 jobs) and status. `formatStatusItem` maps `running`, `completed`, `partial`
 (settled with failures) and `canceled`. Researchers can cancel a running
 collection, or run a settled one again: there is no restart endpoint, so this
@@ -373,8 +411,9 @@ the log existed show no errors.
 says to ask an admin.
 
 **Overview:** builds selector options from the unscoped dashboard's
-`entities` (`github`, or `jira` for projects) and requests cards, graphs and
-date bounds for each platform the source reads, separately. `OverviewShared.ts` holds the Go adapters and the interval rule. Shared
+`entities` (`github`, `jira` for projects, `stackoverflow` for tags) and
+requests cards, graphs and date bounds for each platform the source reads,
+separately. `OverviewShared.ts` holds the API adapters and the interval rule. Shared
 `components/overview/` components render the layout.
 
 **Collect:** source-specific forms compose `components/collect/`, with modals
@@ -438,6 +477,15 @@ unfiltered site and project lists have loaded and neither is refreshing; if eith
 with a Retry button replaces the list, or sits above the last loaded one. A 409 means a Jira collection on
 the site is still running.
 
+**Tags** (`/entities?source=stackoverflow`): admin only, built like
+Projects from the `DataManagement` pieces. The list is Stack Overflow's
+`tags` dataset, filtered in the browser by name. Selecting a tag loads its
+parts (questions, answers, comments), each with a remove button;
+`shared_count` counts the rows under questions that also have another
+collected tag, which removing keeps. Deleting a tag needs its name typed.
+Removing data also deletes the users no remaining post refers to, so users
+aren't a part. A 409 means a collection of the tag is still running.
+
 **Sidebar footer:** the user with change-password and log-out buttons, then
 one row with a compact **API docs** button and the theme toggle, an icon
 button showing the theme it switches to.
@@ -450,13 +498,16 @@ characters with confirmation, the API's minimum) and the user list.
 When adding a source or section within this structure:
 
 1. Add IDs, labels, section defaults, and options in `src/sources/index.ts`.
-   Remove the source from `unavailableSourceReasons` once its Go platform
-   exists.
-2. Use the generic Go modules (`dashboard`, `datasets`, `collections`) with
+   The source needs its backend platform first: `registry.ts` requires every
+   module for every source.
+2. Use the generic API modules (`dashboard`, `datasets`, `collections`) with
    the platform's ID; add a module under `src/data/modules/` only for
    platform-specific endpoints, and expose hooks through `src/data/index.ts`.
-3. Implement overview, collect, and preview UI under `src/sources/<source>/`;
-   register components in `registry.ts`. A new preview section is usually a
+3. Implement overview, collect, preview and entities UI, and a
+   `CollectionDescriber` for each platform it starts collections on, under
+   `src/sources/<source>/`; register them in `registry.ts`. Add the
+   platform's label to `platformLabels`, and key any platform-specific
+   queries under `queryKeys.mined` so invalidation covers them. A new preview section is usually a
    wrapper naming a platform and dataset. Existing route shells need no
    source-specific branching.
 4. Reuse screen helpers and composed UI where their contracts fit. For a new
@@ -473,11 +524,11 @@ When adding a source or section within this structure:
   or runtime response validation. Preview rows are untyped records.
 - `npm run build` uses Vite without `tsc`, and there is no type-check script.
   `npx tsc --noEmit -p tsconfig.json` reports errors in Storybook stories and
-  the line chart's colour prop that predate the migration.
+  the line chart's colour prop.
 - ESLint's configured file pattern covers JS/JSX only. It does not lint most
   application code in TS/TSX.
 - Vitest uses a Node environment. It covers the collection URL parsers, the
-  GitHub and Jira collection-parameter builders, the Go contract helpers
+  GitHub, Jira and Stack Overflow collection-parameter builders, the API contract helpers
   (`shared.test.ts`, `OverviewShared.test.ts`) and the preview-export and
   destructive-action guards (`PreviewShared.test.ts`,
   `DataManagement.test.ts`); there are no rendered-page or browser end-to-end
@@ -487,19 +538,11 @@ When adding a source or section within this structure:
   so screen readers and accessibility-tree tools see unnamed text boxes.
 - The Jobs page loads at most the 1,000 newest collections.
 
-## 9. Go backend migration status
-
-Done: same-origin serving (Vite proxy and nginx), session login and logout,
-role-aware UI, user management, password change, credential
-management, the GitHub and Jira overview, collect, preview and entities
-screens, exports, and the collections (Jobs) screen.
-
-Still to do:
+## 9. Planned work
 
 | Area | Notes |
 |---|---|
-| Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Stack Overflow's dashboard is left), drive them from `GET /api/platforms`. |
-| Stack Overflow | The Go backend has its collections (`tags`, `created_since`, `created_until`, `since`, `users`) and datasets (`questions`, `answers`, `comments`, `tags`, `users`), but no dashboard yet (backend-go architecture.md §4.5, §12). Its frontend module (built for the Django API) was removed; add its modules to `registry.ts` on the generic dashboard, dataset and collection modules (as Jira's are), remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. |
+| Platform catalogue | Sources and sections are hard-coded. They could be driven from `GET /api/platforms`. |
 
 Not planned:
 

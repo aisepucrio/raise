@@ -42,7 +42,7 @@ function buildStatusInfo(
 
 // Single source of truth for status label, color, and enabled actions.
 // JobsPage sends only the status string; this component resolves the rest.
-// Statuses are the Go collection statuses: running, completed, partial, canceled.
+// Statuses are the API's collection statuses: running, completed, partial, canceled.
 // Button enabled/disabled states are mapped 1-to-1 to cover possible future cases.
 export function getFormatStatusItemInfo(
   status?: string | null,
@@ -50,7 +50,7 @@ export function getFormatStatusItemInfo(
   const normalizedStatus = normalizeStatus(status);
   const rawStatus = typeof status === "string" ? status : "";
 
-  // Collection statuses of the Go API. Stop cancels a running collection;
+  // Collection statuses of the API. Stop cancels a running collection;
   // restart runs a settled one again, which mines only what's new.
   if (normalizedStatus === "RUNNING") {
     return buildStatusInfo(rawStatus, "In Progress", "--color-indigo", {

@@ -38,7 +38,7 @@ export type StartCollectionBody = {
 };
 
 // GitHub resources a git collection can enrich its repositories with
-// (backend-go README, Mining a repository).
+// (backend README, Mining a repository).
 export type GithubResource =
   | "metadata"
   | "issues"

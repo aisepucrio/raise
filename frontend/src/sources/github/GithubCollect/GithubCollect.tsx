@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import {
   CollectActions,
@@ -9,14 +9,15 @@ import {
 } from "@/components/collect";
 import { FormDateSelector } from "@/components/form";
 import { StartEndDateFilter } from "@/components/start-end-datefilter";
-import { WarningBox } from "@/components/warning-box";
 import {
-  hasRole,
-  useCredentialsQuery,
-  useMeQuery,
   useStartCollectionMutation,
 } from "@/data";
 import { runCollectWithFeedback } from "@/sources/shared/CollectShared";
+import {
+  CollectRoleNotice,
+  MissingCredentialNotice,
+  useCollectAccess,
+} from "@/sources/shared/CollectNotices";
 import GithubCollectModal from "./GithubCollectModal";
 import { GithubCollectTypesSection } from "./GithubCollectTypesSection";
 import {
@@ -50,10 +51,7 @@ export default function GithubCollect() {
   const navigate = useNavigate();
   const collectMutation = useStartCollectionMutation();
   // Starting collections needs the researcher role.
-  const { data: currentUser } = useMeQuery();
-  const canCollect = hasRole(currentUser?.role, "researcher");
-  const credentialsQuery = useCredentialsQuery({ enabled: canCollect });
-  const isAdmin = hasRole(currentUser?.role, "admin");
+  const { canCollect, hasCredential } = useCollectAccess("github");
 
   // Repositories added from the modal in owner/repo format.
   const [repositories, setRepositories] = useState<string[]>([]);
@@ -70,11 +68,8 @@ export default function GithubCollect() {
   const usesGithub = resources.length > 0;
   const isDated = resources.some((r) => DATED_RESOURCES.includes(r));
   const isUpdatable = resources.some((r) => UPDATABLE_RESOURCES.includes(r));
-  const hasGithubToken = (credentialsQuery.data ?? []).some(
-    (c) => c.platform === "github" && c.status === "active",
-  );
   const showTokenWarning =
-    usesGithub && credentialsQuery.isSuccess && !hasGithubToken;
+    usesGithub && hasCredential === false;
 
   // Inserts the new repository already normalized/validated by the modal.
   function handleAddRepository(normalizedRepository: string) {
@@ -158,12 +153,7 @@ export default function GithubCollect() {
           onAddClick={() => setIsAddModalOpen(true)}
         />
 
-        {!canCollect && currentUser ? (
-          <WarningBox
-            variant="warning"
-            text="Your role (viewer) can read data but not start collections. Ask an admin for the researcher role."
-          />
-        ) : null}
+        <CollectRoleNotice />
 
         {/* List of added items (repositories/projects/tags). */}
         <CollectTagsSection
@@ -179,28 +169,7 @@ export default function GithubCollect() {
         />
 
         {showTokenWarning ? (
-          <div className="space-y-1">
-            <WarningBox
-              variant="warning"
-              text="There's no working GitHub token yet, so the GitHub items would fail. Commits from the git repository still work."
-            />
-            <p className="text-xs text-(--color-secondary-muted)">
-              {isAdmin ? (
-                <>
-                  Add one under{" "}
-                  <Link
-                    to="/credentials?source=github"
-                    className="font-semibold underline"
-                  >
-                    Credentials
-                  </Link>
-                  .
-                </>
-              ) : (
-                "Ask an admin to add one under Credentials."
-              )}
-            </p>
-          </div>
+          <MissingCredentialNotice text="There's no working GitHub token yet, so the GitHub items would fail. Commits from the git repository still work." />
         ) : null}
 
         {/* Date filters apply only to GitHub issues, pull requests and releases. */}

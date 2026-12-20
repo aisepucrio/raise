@@ -31,81 +31,24 @@ import {
   useCancelCollectionMutation,
   useCollectionsQuery,
   useMeQuery,
-  useRepositoriesQuery,
   useStartCollectionMutation,
   type Collection,
-  type Repository,
 } from "@/data";
+import { platformLabel } from "@/sources";
+import { collectionDescribers } from "@/sources/registry";
 import CollectionLogModal from "./CollectionLogModal";
 
-// What a collection covers: its repositories, by name where the ID is
-// known, or a Jira site and its project keys.
-function describeCollectionTargets(
-  collection: Collection,
-  repositoriesById: Map<number, Repository>,
-) {
-  if (collection.platform === "jira") {
-    const { site, projects } = collection.parameters as {
-      site?: string;
-      projects?: string[];
-    };
-    const host = (site ?? "").replace(/^https?:\/\//, "");
-    return `${host}: ${(projects ?? []).join(", ")}`;
-  }
-  const { url, urls, repository_id, repository_ids } =
-    collection.parameters as {
-      url?: string;
-      urls?: string[];
-      repository_id?: number;
-      repository_ids?: number[];
-    };
-  const names = new Set<string>();
-  for (const value of [url, ...(urls ?? [])]) {
-    if (value) names.add(value.replace(/^https?:\/\//, ""));
-  }
-  for (const id of [repository_id, ...(repository_ids ?? [])]) {
-    if (id === undefined) continue;
-    const repository = repositoriesById.get(id);
-    names.add(repository ? `${repository.host}/${repository.path}` : `#${id}`);
-  }
-  return [...names].join(", ");
+// What a collection covers and mines, as its source describes it
+// (sourceUiModules[…].collections); collections of a platform no source
+// describes show their raw parameters.
+function CollectionTargets({ collection }: { collection: Collection }) {
+  const Targets = collectionDescribers[collection.platform]?.Targets;
+  return Targets ? <Targets collection={collection} /> : <>{JSON.stringify(collection.parameters)}</>;
 }
 
-// Day of an RFC 3339 timestamp, for scope descriptions.
-const day = (value: string) => value.slice(0, 10);
-
-// What a collection mines, e.g. "commits, github: metadata, issues", or for
-// Jira "issues (Bug) created from 2024-01-01, with linked commits".
 function describeCollectionScope(collection: Collection) {
-  const parts: string[] = [];
-  if (collection.platform === "jira") {
-    const { issue_types, created_since, created_until, since, commits } =
-      collection.parameters as {
-        issue_types?: string[];
-        created_since?: string;
-        created_until?: string;
-        since?: string;
-        commits?: boolean;
-      };
-    let issues = issue_types?.length ? `issues (${issue_types.join(", ")})` : "issues";
-    if (created_since) issues += ` created from ${day(created_since)}`;
-    // created_until is exclusive.
-    if (created_until) issues += ` created before ${day(created_until)}`;
-    if (since) issues += ` updated since ${day(since)}`;
-    parts.push(issues);
-    if (commits) parts.push("linked commits");
-  } else {
-    const { commits, diffs, enrich } = collection.parameters as {
-      commits?: boolean;
-      diffs?: boolean;
-      enrich?: Record<string, { resources?: string[] }>;
-    };
-    if (commits) parts.push(diffs ? "commits with diffs" : "commits");
-    for (const [platform, request] of Object.entries(enrich ?? {})) {
-      parts.push(`${platform}: ${(request.resources ?? []).join(", ")}`);
-    }
-  }
-  return `#${collection.id} ${collection.platform} · ${parts.join("; ") || "no data selected"}`;
+  const scope = collectionDescribers[collection.platform]?.describeScope(collection);
+  return `#${collection.id} ${platformLabel(collection.platform)} · ${scope || "no data selected"}`;
 }
 
 export default function JobsPage() {
@@ -121,18 +64,11 @@ export default function JobsPage() {
 
   // Polls while a collection is running.
   const jobsQuery = useCollectionsQuery();
-  const repositoriesQuery = useRepositoriesQuery();
   const stopJobMutation = useCancelCollectionMutation();
   const restartCollectionMutation = useStartCollectionMutation();
   const { data: currentUser } = useMeQuery();
   // Cancelling and re-running need the researcher role.
   const canManage = hasRole(currentUser?.role, "researcher");
-  const repositoriesById = new Map(
-    (repositoriesQuery.data ?? []).map((repository) => [
-      repository.id,
-      repository,
-    ]),
-  );
 
   // Pagination and sorting are purely visual state; they stay on this page only.
   const jobs = jobsQuery.data ?? [];
@@ -341,7 +277,7 @@ export default function JobsPage() {
                     <TableRow key={job.id}>
                       {/* Project */}
                       <TableCell className="max-w-80 whitespace-normal wrap-break-word font-medium">
-                        {describeCollectionTargets(job, repositoriesById)}
+                        <CollectionTargets collection={job} />
                       </TableCell>
                       {/* Description (wraps line when too long). */}
                       <TableCell className="max-w-160 whitespace-normal wrap-break-word">

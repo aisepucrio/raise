@@ -38,7 +38,8 @@ import {
 } from "@/components/preview/PreviewExportModal";
 
 // Scopes a dataset to one of its platform's dashboard entities (a
-// repository, a Jira project), for the datasets whose columns allow it.
+// repository, a Jira project, a Stack Overflow tag), for the datasets whose
+// columns allow it.
 export type DatasetEntityFilter = {
   label: string;
   allOptionLabel: string;
@@ -50,13 +51,14 @@ export type DatasetEntityFilter = {
 
 export type DatasetPreviewProps = {
   idPrefix: string;
-  // The Go platform and dataset behind this section.
+  // The backend platform and dataset behind this section.
   platform: PlatformId;
   dataset: string;
   entityFilter: DatasetEntityFilter;
   // Whether the platform dashboard's date range describes this dataset's
   // time column, so it can bound the date picker. Dashboards span only some
-  // tables (git: commits; GitHub: issues and releases; Jira: issues);
+  // tables (git: commits; GitHub: issues and releases; Jira: issues; Stack
+  // Overflow: questions);
   // elsewhere, e.g. comments created after the last issue, the bounds would
   // hide valid dates, so the picker stays unrestricted.
   dateBoundsFromDashboard?: boolean;
@@ -71,7 +73,7 @@ type PaginationState = {
   cursors: (string | undefined)[];
 };
 
-// A page of one dataset (backend-go architecture.md §9.2). Which filters
+// A page of one dataset (backend architecture.md §9.2). Which filters
 // apply comes from the dataset catalogue: the entity filter needs the columns
 // `entityFilter.appliesTo` asks for, the date filter a time column, and search
 // at least one searchable column.
@@ -125,7 +127,7 @@ export function DatasetPreview({
   const hasDateFilter = Boolean(datasetInfo?.time_column);
   const hasSearch = searchableColumns.length > 0;
 
-  // Entities (repositories, projects) the platform's dashboard can be
+  // Entities (repositories, projects, tags) the platform's dashboard can be
   // scoped to.
   const entityCatalogQuery = useDashboardQuery(platform);
   const entityOptions = useMemo(

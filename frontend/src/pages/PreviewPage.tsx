@@ -5,18 +5,15 @@ import {
   resolveSectionId,
   resolveSourceId,
 } from "@/lib/source-section-resolver";
-import { isSourceAvailable } from "@/sources";
 import { sourceSectionPreviewUiModules } from "@/sources/registry";
-import SourceUnavailable from "./SourceUnavailable";
 
 export default function PreviewPage() {
   const [searchParams] = useSearchParams();
   const source = resolveSourceId(searchParams.get("source"));
   const section = resolveSectionId(source, searchParams.get("section"));
   const previewModules = sourceSectionPreviewUiModules[source] as
-    | Record<string, ComponentType>
-    | undefined;
-  const PreviewModule = previewModules?.[section];
+    Record<string, ComponentType>;
+  const PreviewModule = previewModules[section];
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
@@ -26,11 +23,7 @@ export default function PreviewPage() {
       />
 
       <div className="min-h-0 flex-1 overflow-hidden">
-        {isSourceAvailable(source) && PreviewModule ? (
-          <PreviewModule />
-        ) : (
-          <SourceUnavailable source={source} />
-        )}
+        <PreviewModule />
       </div>
     </section>
   );

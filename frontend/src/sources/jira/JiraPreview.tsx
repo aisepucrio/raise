@@ -15,7 +15,7 @@ type JiraPreviewSection = {
   dateBounds?: true;
 };
 
-// Every Jira dataset (backend-go architecture.md §4.4, §9.2); the section ID
+// Every Jira dataset (backend architecture.md §4.4, §9.2); the section ID
 // is the dataset's name.
 const sections: Record<SectionPreviewIdBySource["jira"], JiraPreviewSection> = {
   projects: { dataset: "projects", itemsLabel: "projects" },

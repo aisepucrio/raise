@@ -24,7 +24,7 @@ import {
 } from "@/sources/shared/OverviewShared";
 import { buildSelectOptions } from "@/sources/shared/AllShared";
 
-// Cards of the `jira` dashboard (backend-go architecture.md §9.1), by key;
+// Cards of the `jira` dashboard (backend architecture.md §9.1), by key;
 // labels come from the API, with human-readable fallbacks while loading or on
 // error. "projects" is only in the unscoped dashboard.
 const CARD_DEFS: readonly { key: string; title: string }[] = [

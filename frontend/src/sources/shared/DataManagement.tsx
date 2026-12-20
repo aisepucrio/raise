@@ -15,22 +15,13 @@ import {
 } from "@/components/table";
 import { WarningBox } from "@/components/warning-box";
 import type { DataPart } from "@/data";
+import { platformLabel } from "@/sources";
 
-// Shared pieces of the entities pages (repositories, Jira projects), where
+// Shared pieces of the entities pages (repositories, Jira projects, Stack
+// Overflow tags), where
 // admins see what was mined, part by part, and remove it.
 
 export const formatCount = new Intl.NumberFormat("en-US").format;
-
-export const PLATFORM_LABELS: Record<string, string> = {
-  git: "Git",
-  github: "GitHub",
-  gitlab: "GitLab",
-  jira: "Jira",
-};
-
-export function platformLabel(platform: string) {
-  return PLATFORM_LABELS[platform] ?? platform;
-}
 
 // Builds the confirmation text for removing one data part.
 export function buildRemovePartMessage(

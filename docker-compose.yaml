@@ -1,6 +1,6 @@
-# Raise: the Go backend (backend-go/) and the frontend (frontend/).
+# Raise: the backend (backend/) and the frontend (frontend/).
 #
-#   cp .env.example .env    # then set ENCRYPTION_KEYS (cd backend-go && make keygen)
+#   cp .env.example .env    # then set ENCRYPTION_KEYS (cd backend && make keygen)
 #                           # and ADMIN_PASSWORD, the first admin's password
 #   docker compose up --build
 #
@@ -8,11 +8,11 @@
 # /api/ to the API so the browser uses one origin. With
 # `--profile production`, nginx also serves the frontend build and proxies
 # /api/ on :8080. This file is for development: the database uses fixed
-# credentials and its port is published. See backend-go/README.md#production.
+# credentials and its port is published. See backend/README.md#production.
 name: raise
 
 x-backend: &backend
-  build: ./backend-go
+  build: ./backend
   env_file: .env
   environment:
     DATABASE_URL: postgres://raise:raise@db:5432/raise?sslmode=disable
@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: ./backend-go
+    build: ./backend
     command: ["raisectl", "migrate", "up"]
     environment:
       DATABASE_URL: postgres://raise:raise@db:5432/raise?sslmode=disable

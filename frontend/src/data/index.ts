@@ -6,6 +6,7 @@ export * from "./modules/dashboard/dashboardQueries";
 export * from "./modules/datasets/datasetQueries";
 export * from "./modules/repositories/repositoryQueries";
 export * from "./modules/jira/jiraQueries";
+export * from "./modules/stackoverflow/stackoverflowQueries";
 export { buildDatasetExportUrl } from "./modules/datasets/datasetService";
 
 // Re-exports module types from the same shared entry point.
@@ -72,6 +73,11 @@ export type {
   JiraProjectRow,
   JiraSite,
 } from "./modules/jira/jiraTypes";
+export type {
+  StackOverflowCollectionParameters,
+  StackOverflowTag,
+  StackOverflowTagData,
+} from "./modules/stackoverflow/stackoverflowTypes";
 export type { PlatformId } from "./api/endpoints";
 export { endpoints } from "./api/endpoints";
 export { apiUrl, setUnauthorizedHandler } from "./api/apiClient";

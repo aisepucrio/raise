@@ -1,5 +1,5 @@
 // Datasets: every mined table served flat for preview and export
-// (backend-go architecture.md §9.2).
+// (backend architecture.md §9.2).
 
 export type DatasetColumn = {
   name: string;

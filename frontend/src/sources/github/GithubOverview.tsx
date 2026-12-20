@@ -24,7 +24,7 @@ import {
 } from "@/sources/shared/OverviewShared";
 import { buildSelectOptions } from "@/sources/shared/AllShared";
 
-// The GitHub overview combines two Go dashboards scoped to the same
+// The GitHub overview combines two API dashboards scoped to the same
 // repository ID: `github` (issues, pull requests, releases, stars, ...) and
 // `git` (commits, mined locally). Cards are picked by key; labels come from
 // the API.

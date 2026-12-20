@@ -15,7 +15,8 @@ export type DashboardEntity = {
 
 // Lightweight option used by query hooks to enable/disable calls.
 // One kind of mined data that an admin can review and remove on its own: a
-// part of a repository or of a Jira project (platform.DataPart).
+// part of a repository, a Jira project or a Stack Overflow tag
+// (platform.DataPart).
 export type DataPart = {
   platform: PlatformId;
   // Unique within the platform; names the part in the remove request.
@@ -24,8 +25,8 @@ export type DataPart = {
   // What it holds, and what removing it also removes.
   description: string;
   item_count: number;
-  // Items other repositories (forks) or projects also contain; removing the
-  // part keeps them for those.
+  // Items other repositories (forks), projects or tags also contain;
+  // removing the part keeps them for those.
   shared_count: number;
   last_mined_at: string | null;
 };
@@ -40,7 +41,7 @@ export type DateBounds = {
   maxDate?: string;
 };
 
-// ==> Go API contracts shared by every platform (backend-go architecture.md §9).
+// ==> API contracts shared by every platform (backend architecture.md §9).
 
 // huma's error body (RFC 9457 problem details).
 export type ApiErrorBody = {

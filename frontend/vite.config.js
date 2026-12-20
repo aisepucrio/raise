@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
       },
     },
-    // The Go API's session cookie and CSRF protection need the frontend and
+    // The API's session cookie and CSRF protection need the frontend and
     // the API on one origin, so the dev server proxies the API (as nginx does
     // in production). The Host header is kept, so the API sees the same origin.
     server: {

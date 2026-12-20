@@ -1,4 +1,4 @@
-// Roles, from least to most privileged (backend-go README, Roles).
+// Roles, from least to most privileged (backend README, Roles).
 export const userRoles = ["viewer", "researcher", "admin"] as const;
 
 export type UserRole = (typeof userRoles)[number];
@@ -38,7 +38,7 @@ export type UpdateUserBody = {
   password?: string;
 };
 
-// Must match minPasswordLength in backend-go/internal/auth/users.go.
+// Must match minPasswordLength in backend/internal/auth/users.go.
 export const MIN_PASSWORD_LENGTH = 12;
 
 // Whether `role` grants at least `required`.
