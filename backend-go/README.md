@@ -98,7 +98,7 @@ which git ignores.
 
 | Command | What it does |
 |---|---|
-| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`. Set `TEST_DATABASE_URL` to a separate migrated PostgreSQL database without workers to also test concurrent collection and deletion. The GitHub tests use `httptest`. |
+| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`. Set `TEST_DATABASE_URL` to a separate migrated PostgreSQL database without workers to also test concurrent collection and deletion, and Stack Overflow's out-of-order snapshots. The GitHub tests use `httptest`. |
 | `make lint` | golangci-lint, including the **depguard import rules** from architecture.md §3 |
 | `make generate` | Regenerate sqlc code after editing a `query.sql` file or a migration |
 | `make build` | Build `api`, `worker` and `raisectl` into `./bin/` |
@@ -112,7 +112,7 @@ which git ignores.
    If the table is listed there as planned, implement that design.
 2. Edit the owning module's migration in `internal/db/migrations/` (one per
    module: `00004_git.sql`, `00005_github.sql`, …), or add one for a new
-   module, numbered after the latest (e.g. `00006_gitlab.sql`). No
+   module, numbered after the latest (e.g. `00008_gitlab.sql`). No
    production database exists yet, so migrations are edited in place; once
    one is deployed, add new migrations instead.
 3. Put queries in the owning package's `query.sql`. A new package also needs an
@@ -473,6 +473,42 @@ sites are supported.
   issue that has any, and uses an API Atlassian doesn't document, so it is
   off by default.
 
+### Mining Stack Overflow
+
+```sh
+curl -b cookies -H 'Content-Type: application/json' -d '{
+  "platform": "stackoverflow",
+  "parameters": {
+    "tags": ["go", "rust"],
+    "created_since": "2024-01-01T00:00:00Z",
+    "users": true
+  }
+}' http://localhost:8000/api/collections
+```
+
+This mines the questions of each tag (here, those asked since 2024) with all
+their answers and comments. A question with several of the tags is stored
+once. It needs a Stack Overflow credential: a [Stack Apps](https://stackapps.com/apps/oauth/register)
+key, optionally with an access token. Each request returns 100 questions with
+everything under them, and a key has 10,000 requests a day; keys without a
+token share one quota per IP.
+
+- `tags` (up to 100) is required: lower-case tag names, not synonyms (a
+  synonym's questions are under its main tag). Every other parameter is
+  optional.
+- `created_since` / `created_until` restrict the questions to a creation
+  period (until is exclusive); fractional seconds are rounded to Stack
+  Exchange's whole seconds without widening the period. `since` mines only
+  the questions Stack Overflow bumped since then, for incremental runs: those
+  with a new answer, an edit of the question or an answer, a bounty or a
+  reopening, each with all its answers and comments. **It misses changes
+  that don't bump a question**: new, edited or deleted comments, votes, and
+  deleted or accepted answers. Run without `since` from time to time to pick
+  them up.
+- `users: true` also fetches the profiles of the users the posts refer to
+  that have none yet (one request per 100 users). Without it, users only have
+  the fields of the cards shown on posts (name, reputation, type).
+
 ### Managing repositories (admin)
 
 ```sh
@@ -614,6 +650,7 @@ page at a time and exported in full, with the same filters:
 | `git` | `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs` |
 | `github` | `repositories`, `issues`, `pull-requests`, `issue-comments`, `issue-events`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `commits`, `releases`, `release-assets`, `users` |
 | `jira` | `sites`, `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users` |
+| `stackoverflow` | `questions`, `answers`, `comments`, `tags`, `users` (filter answers and comments by their question's tags with `tag_names`) |
 
 ```sh
 # Open bug issues of repository 1 created in 2024, most commented first
@@ -693,14 +730,17 @@ more than once.
   worklogs, links, sprints and, on request, development-panel commits;
   removing a site, a project or part of a project's data. Tested against a
   simulated site so far, not yet a live one.
+- **Stack Overflow** (Stack Exchange API): questions of tags with their
+  answers and comments, and the profiles of the users involved. Tested
+  against a simulated API so far; no dashboard or data removal yet.
 - **Dashboards:** cards and time-series graphs for git, GitHub and Jira, in a
   format shared by all platforms.
-- **Previews and exports:** every git, GitHub and Jira table, with filters,
+- **Previews and exports:** every git, GitHub, Jira and Stack Overflow table, with filters,
   search and sorting, as JSON pages or CSV, JSON and JSON Lines downloads.
 - **All platforms:** credential testing.
 
-Stack Overflow and GitLab mining are still to be built; requesting them
-returns `501 Not Implemented`. The roadmap is in architecture.md
+GitLab mining is still to be built; requesting GitLab enrichment returns
+`501 Not Implemented`. The roadmap is in architecture.md
 §12.
 
 ---
@@ -726,5 +766,7 @@ returns `501 Not Implemented`. The roadmap is in architecture.md
 | `GITLAB_HOSTS` | `gitlab.com` | api, worker | Hosts treated as GitLab when registering repositories |
 | `JIRA_HOSTS` | `*.atlassian.net` | api, worker | Hosts Jira collections may target and pooled Jira tokens are sent to: comma-separated exact hosts or `*.suffix` patterns |
 | `JIRA_CONCURRENCY` | `10` | worker | Parallel Jira jobs per worker process. Jira limits each site's API-token traffic to bursts of requests per second per endpoint; rate-limited jobs snooze |
+| `STACKOVERFLOW_API_URL` | `https://api.stackexchange.com/2.3` | api, worker | Stack Exchange API base URL (pooled keys are sent here) |
+| `STACKOVERFLOW_CONCURRENCY` | `5` | worker | Parallel Stack Overflow jobs per worker process. Stack Exchange drops every request from an IP that sends more than 30 a second, so keep it low; throttled jobs snooze |
 | `ADMIN_USERNAME` | (empty) | api | First admin, created on startup only while the database has no users. Set together with `ADMIN_PASSWORD` or not at all |
 | `ADMIN_PASSWORD` | (empty) | api | That admin's password, at least 12 characters. Ignored once any user exists; change it in the web interface |

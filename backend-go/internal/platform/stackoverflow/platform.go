@@ -1,14 +1,16 @@
-// Package stackoverflow is a standalone source: it mines questions from the
-// Stack Exchange API. Credential testing is implemented; collection jobs are
-// not yet.
+// Package stackoverflow is a standalone source: it mines the questions of
+// Stack Overflow tags, with their answers, comments and users, through the
+// Stack Exchange API (v2.3).
 package stackoverflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -18,14 +20,24 @@ import (
 	"raise/internal/apperr"
 	"raise/internal/jobkit"
 	"raise/internal/platform"
+	"raise/internal/platform/stackoverflow/sqlc"
 )
 
 const ID platform.ID = "stackoverflow"
 
-const apiBase = "https://api.stackexchange.com/2.3"
+type Config struct {
+	// Concurrency is the queue's worker count. Stack Exchange drops every
+	// request from an IP that sends more than 30 a second, so keep it low.
+	Concurrency int
+	// APIURL is the Stack Exchange API's base URL (DefaultAPIURL).
+	APIURL string
+}
 
 type Platform struct {
-	deps platform.Deps
+	cfg    Config
+	deps   platform.Deps
+	q      *sqlc.Queries
+	client *Client
 }
 
 var (
@@ -33,63 +45,104 @@ var (
 	_ platform.Source       = (*Platform)(nil)
 )
 
-func New(deps platform.Deps) *Platform { return &Platform{deps: deps} }
+func New(deps platform.Deps, cfg Config) *Platform {
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 5
+	}
+	if cfg.APIURL == "" {
+		cfg.APIURL = DefaultAPIURL
+	}
+	return &Platform{cfg: cfg, deps: deps, q: sqlc.New(deps.DB), client: NewClient(deps.HTTP, cfg.APIURL, deps.Credentials)}
+}
 
 func (p *Platform) ID() platform.ID { return ID }
 
 func (p *Platform) Queues() map[string]river.QueueConfig {
-	return map[string]river.QueueConfig{"stackoverflow": {MaxWorkers: 10}}
+	return map[string]river.QueueConfig{queue: {MaxWorkers: p.cfg.Concurrency}}
 }
 
-func (p *Platform) RegisterWorkers(*river.Workers) {}
-func (p *Platform) RegisterRoutes(huma.API)        {}
-
-func (p *Platform) CredentialKinds() []platform.CredentialKind {
-	return []platform.CredentialKind{{
-		Name:        "app_key",
-		Description: "Stack Apps key, optionally with an access token for a higher quota.",
-		Fields: []platform.Field{
-			{Name: "key", Label: "App key", Secret: true},
-			{Name: "access_token", Label: "Access token", Secret: true, Optional: true},
-		},
-	}}
+func (p *Platform) RegisterWorkers(w *river.Workers) {
+	river.AddWorker(w, &planTagWorker{p: p})
+	river.AddWorker(w, &listQuestionsWorker{p: p})
+	river.AddWorker(w, &fetchUsersWorker{p: p})
 }
 
-// TestCredential calls /info, whose response also reports the daily quota.
-func (p *Platform) TestCredential(ctx context.Context, c platform.Credential) (platform.TestResult, error) {
-	q := url.Values{"site": {"stackoverflow"}, "key": {c.Field("key")}}
-	if t := c.Field("access_token"); t != "" {
-		q.Set("access_token", t)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/info?"+q.Encode(), nil)
+// RegisterRoutes adds nothing: Stack Overflow's data is read through the
+// datasets (platform.DatasetProvider).
+func (p *Platform) RegisterRoutes(huma.API) {}
+
+// CollectParams are the params of a Stack Overflow collection: the
+// questions of one or more tags, each mined on its own (a question with
+// several of the tags is stored once).
+type CollectParams struct {
+	Tags []string `json:"tags" doc:"Tags whose questions are mined, e.g. [\"go\", \"rust\"]"`
+	// The creation window, as for GitHub and Jira: created_since
+	// inclusive, created_until exclusive.
+	CreatedSince *time.Time `json:"created_since,omitempty"`
+	CreatedUntil *time.Time `json:"created_until,omitempty"`
+	// Since mines only the questions Stack Overflow bumped since then (a
+	// new answer, an edit of the question or an answer, a bounty, a
+	// reopening), with everything under them: an incremental run. Changes
+	// that don't bump a question are missed: comments, votes, deleted and
+	// accepted answers, closing. A run without since picks them up.
+	Since *time.Time `json:"since,omitempty" doc:"Only questions bumped since then (new answers, edits); misses new comments, votes, deleted or accepted answers and closing"`
+	// Users also fetches the full profile of every user the mined posts
+	// refer to and that has none yet (one request per 100 users).
+	Users bool `json:"users,omitempty"`
+}
+
+// maxCollectionTags bounds a collection, whose root jobs are all enqueued
+// in the request's transaction.
+const maxCollectionTags = 100
+
+// tagRE matches Stack Overflow tag names: lower case letters, digits and
+// + # . -, at most 35 characters.
+var tagRE = regexp.MustCompile(`^[a-z0-9+#.-]{1,35}$`)
+
+func (p *Platform) StartCollection(ctx context.Context, tx pgx.Tx, enq jobkit.Enqueuer, raw json.RawMessage) error {
+	params, err := parseParams(raw)
 	if err != nil {
-		return platform.TestResult{}, err
+		return fmt.Errorf("%w: %v", apperr.ErrInvalid, err)
 	}
-	resp, err := p.deps.HTTP.Do(req)
-	if err != nil {
-		return platform.TestResult{}, err
+	jobs := make([]river.InsertManyParams, len(params.Tags))
+	for i, tag := range params.Tags {
+		jobs[i] = jobkit.Job(PlanTagArgs{
+			Tag: tag, CreatedSince: params.CreatedSince, CreatedUntil: params.CreatedUntil, Since: params.Since,
+			Users: params.Users,
+		})
 	}
-	defer resp.Body.Close()
-	var body struct {
-		QuotaMax       int    `json:"quota_max"`
-		QuotaRemaining int    `json:"quota_remaining"`
-		ErrorName      string `json:"error_name"`
-		ErrorMessage   string `json:"error_message"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return platform.TestResult{}, fmt.Errorf("unexpected response from Stack Exchange: %s", resp.Status)
-	}
-	if body.ErrorName != "" {
-		return platform.TestResult{OK: false, Reason: body.ErrorName + ": " + body.ErrorMessage}, nil
-	}
-	// Quotas reset daily at midnight UTC.
-	reset := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	return platform.TestResult{
-		OK:     true,
-		Quotas: []platform.Quota{{Scope: "api", RequestLimit: body.QuotaMax, RequestsRemaining: body.QuotaRemaining, ResetsAt: reset}},
-	}, nil
+	_, err = enq.Enqueue(ctx, tx, jobs...)
+	return err
 }
 
-func (p *Platform) StartCollection(context.Context, pgx.Tx, jobkit.Enqueuer, json.RawMessage) error {
-	return fmt.Errorf("%w: stackoverflow collections", apperr.ErrNotImplemented)
+// parseParams validates and normalises a collection's params: lower-case
+// tags without duplicates.
+func parseParams(raw json.RawMessage) (CollectParams, error) {
+	var params CollectParams
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&params); err != nil {
+		return params, err
+	}
+	if len(params.Tags) == 0 {
+		return params, fmt.Errorf("tags is required")
+	}
+	if len(params.Tags) > maxCollectionTags {
+		return params, fmt.Errorf("%d tags, more than %d per collection", len(params.Tags), maxCollectionTags)
+	}
+	var tags []string
+	for _, t := range params.Tags {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if !tagRE.MatchString(t) {
+			return params, fmt.Errorf("%q is not a Stack Overflow tag", t)
+		}
+		if !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	params.Tags = tags
+	if params.CreatedSince != nil && params.CreatedUntil != nil && !params.CreatedSince.Before(*params.CreatedUntil) {
+		return params, fmt.Errorf("created_since must be before created_until")
+	}
+	return params, nil
 }

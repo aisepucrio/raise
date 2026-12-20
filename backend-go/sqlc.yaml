@@ -70,3 +70,15 @@ sql:
           base_url: BaseURL
           repository_url: RepositoryURL
           repository_urls: RepositoryURLs
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/platform/stackoverflow/query.sql
+    gen:
+      go:
+        <<: *go_defaults
+        out: internal/platform/stackoverflow/sqlc
+        rename:
+          website_url: WebsiteURL
+          profile_url: ProfileURL
+          body_html: BodyHTML
+          keep_ids: KeepIDs

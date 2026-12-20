@@ -41,5 +41,10 @@ func buildRegistry(cfg Config, pool *pgxpool.Pool, keys *credential.Keyring, log
 		Concurrency: cfg.GitConcurrency,
 	}, gh, gl)
 
-	return platform.NewRegistry(g, gh, gl, jira.New(deps, jira.Config{Concurrency: cfg.JiraConcurrency, Hosts: cfg.JiraHosts}), stackoverflow.New(deps))
+	j := jira.New(deps, jira.Config{Concurrency: cfg.JiraConcurrency, Hosts: cfg.JiraHosts})
+	so := stackoverflow.New(deps, stackoverflow.Config{
+		APIURL:      cfg.StackOverflowAPIURL,
+		Concurrency: cfg.StackOverflowConcurrency,
+	})
+	return platform.NewRegistry(g, gh, gl, j, so)
 }

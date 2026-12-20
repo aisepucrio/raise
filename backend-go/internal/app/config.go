@@ -37,6 +37,9 @@ type Config struct {
 	// Sources
 	JiraHosts       []string `env:"JIRA_HOSTS" envDefault:"*.atlassian.net" envSeparator:","`
 	JiraConcurrency int      `env:"JIRA_CONCURRENCY" envDefault:"10"`
+	// Stack Exchange drops all requests from an IP sending more than 30 a second.
+	StackOverflowAPIURL      string `env:"STACKOVERFLOW_API_URL" envDefault:"https://api.stackexchange.com/2.3"`
+	StackOverflowConcurrency int    `env:"STACKOVERFLOW_CONCURRENCY" envDefault:"5"`
 
 	// First admin, created by the API while the database has no users.
 	AdminUsername string `env:"ADMIN_USERNAME"`

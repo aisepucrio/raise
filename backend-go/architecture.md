@@ -82,7 +82,7 @@ backend-go/
 │       ├── github/              forge: implements git.Enricher (reference implementation)
 │       ├── gitlab/              forge: credential test + remote matching (jobs TODO)
 │       ├── jira/                source: issues of Jira Cloud projects (§4.4)
-│       └── stackoverflow/       source: credential test (jobs TODO)
+│       └── stackoverflow/       source: questions of Stack Overflow tags (§4.5)
 ├── sqlc.yaml                    one entry per package: <pkg>/query.sql → <pkg>/sqlc/
 ├── .golangci.yml                depguard rules enforcing §3
 ├── Dockerfile, .dockerignore, Makefile   (docker-compose.yaml and .env.example are at the repository root)
@@ -198,7 +198,7 @@ Capabilities are optional interfaces, checked with type assertions:
 | github | ✓ | ✓ | | ✓ | ✓ | ✓ | |
 | gitlab | ✓ | ✓ | | ✓ | | | |
 | jira | ✓ | ✓ | ✓ | | ✓ | ✓ | |
-| stackoverflow | ✓ | ✓ | ✓ | | | | |
+| stackoverflow | ✓ | ✓ | ✓ | | | ✓ | |
 
 ### 4.2 Package shape
 
@@ -320,6 +320,84 @@ POST /api/collections {platform:"jira", parameters:{site, projects, issue_types?
   upserts the site, so a collection can't enqueue jobs between the check and
   the deletion. The lock is keyed by the site's URL, which a collection
   knows before it has the site's ID, so both sides lock in the same order.
+
+### 4.5 Stack Overflow
+
+Stack Overflow is a standalone source: a collection names tags
+(`CollectParams` in `platform/stackoverflow/platform.go`) and mines their
+questions, each with all its answers and comments, plus the users they
+refer to. Columns are in [database.md](database.md#stack-overflow).
+
+```
+POST /api/collections {platform:"stackoverflow", parameters:{tags, created_since?, created_until?,
+                                                             since?, users?}}
+ └─ stackoverflow.plan_tag × tag        /tags/{tag}/info (with synonyms); oldest question in scope
+     └─ stackoverflow.list_questions × year   /questions: 100 questions with answers and comments
+         ├─ stackoverflow.fetch_users × N     /users/{ids}: profiles not fetched yet (users: true)
+         └─ stackoverflow.list_questions{after: last question's sort value}
+```
+
+- **One request per page, nested data included.** A filter that includes
+  `question.answers`, `question.comments` and `answer.comments` returns them
+  completely (checked against questions with 36 answers and 30 comments on
+  one answer), so 100 questions with everything under them cost one request
+  from the 10,000-a-day quota. The filters are created once and baked in as
+  constants (`client.go`), as Stack Exchange recommends; their includes are
+  listed next to them. A new field means a new filter from `/filters/create`.
+- **Keyset paging.** Page numbers shift when questions are deleted (or, sorted
+  by activity, bumped) during a listing, which skips questions. Each page
+  instead starts at the previous page's last value of the sort field
+  (`min`, inclusive; the boundary second is read twice and the upserts
+  converge). Full runs sort by creation; `since` runs sort by activity from
+  `since`, where a bumped question moves past the cursor and is listed
+  again rather than lost. Lower bounds (`created_since`, `since`) are
+  rounded up to whole seconds and `created_until` (exclusive) too, which is
+  exact because Stack Exchange dates are whole seconds (`ceilUnix`). Should more than a page of questions share one
+  second, the job pages by number within it (`nextPage`). `total` costs as
+  much as the items, so the listing isn't fanned out from a count; instead
+  `plan_tag` splits the creation range into one chain per year, like Jira.
+- **What `since` catches.** Only what bumps a question's last activity
+  ([meta](https://meta.stackexchange.com/questions/48578)): new answers,
+  edits of the question or its answers, bounties, reopening and Community
+  bumps. Such a question is re-fetched with everything under it. Comments
+  (new, edited or deleted), votes, deleted or accepted answers and closing
+  don't bump it, so an incremental run misses them; a run without `since`
+  picks them up. Collecting new comments incrementally was considered:
+  `/questions/{ids}/comments` and `/answers/{ids}/comments` with `fromdate`
+  cost a request per 100 stored posts on every run, however little changed,
+  and the site-wide `/comments` can't filter by tag and grows with the
+  period (thousands of comments a day). Neither sees edits or deletions, so
+  neither makes `since` complete; it stays bump-based (§12).
+- **Out-of-order snapshots.** Pages of the same question can be stored out
+  of order (two tags, retries). A question snapshot is stored only if it
+  isn't older than the stored one, by last activity and then by when it was
+  requested (`last_mined_at`, taken before the request); `UpsertQuestion`
+  returns no row otherwise, and only stored snapshots write their answers
+  and comments and delete the ones they no longer list (`batch.write`).
+  The stored question's row stays locked until commit, so a concurrent newer
+  snapshot waits for it.
+- **Credentials in URLs.** The key and access token can only go in the
+  query string, and Go's transport errors quote the whole URL; job errors
+  are stored and served (§6.3). Errors from building or sending a request
+  replace the URL with the path and scrub any remaining key or token
+  (`redactError`), in mining and credential tests alike.
+- **Throttles.** Responses may carry `backoff`, after which the same method
+  must not be called for that many seconds: the client keeps a per-method
+  deadline (per worker process) and jobs snooze until it passes. A
+  `throttle_violation` (the daily quota or a request rate) marks the key
+  exhausted until the time in its message; keys without an access token share
+  the IP's quota, so rotating doesn't help. More than 30 requests a second
+  from one IP gets it banned, hence the low `STACKOVERFLOW_CONCURRENCY`
+  default (5). Rejected keys and tokens are invalidated and the request moves
+  to the next key.
+- **Users follow the data.** User cards embedded in posts are stored as they
+  are seen. With `users: true`, each page enqueues `fetch_users` for its
+  users that have no profile yet, in the same transaction, like GitHub's
+  `users` (§5.3); concurrent pages can request the same user. Profiles
+  fetched earlier aren't refreshed, and deleted users are requested again on
+  each run.
+- **Reads** go through the datasets (§9.2). There is no dashboard and no
+  data removal yet (§12).
 
 ---
 
@@ -749,7 +827,7 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | collections | `POST/GET /api/collections`, `GET /api/collections/{id}`, `GET /api/collections/{id}/errors`, `POST /api/collections/{id}/cancel` |
 | git | `POST /api/repositories`, `GET/DELETE /api/repositories/{id}`, `GET /api/repositories/{id}/commits/{sha}`, `GET /api/repositories/{id}/data`, `DELETE /api/repositories/{id}/data/{platform}/{key}` (§5.4) |
 | dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira` |
-| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira` |
+| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira`, `stackoverflow` |
 | jira | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}/data/{key}`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}`, `DELETE /api/jira/sites/{site_id}` (§4.4) |
 | github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}` |
 | health | `GET /healthz` |
@@ -1005,6 +1083,21 @@ collection and one 1,118-commit spf13/cobra collection):
   unshared sprint; removing issues removed every part; deleting the site
   cascaded to its users and sprints. A queued job of the site produced a
   409, an unknown part a 404.
+- Stack Overflow (§4.5): collection jobs and datasets. Verified against
+  Postgres with a simulated Stack Exchange API (330 questions over two
+  years, 120 of them in one second; answers, comments, deleted and replied-to
+  users; `backoff` on every sixth response, a `temporarily_unavailable`, an
+  unknown tag) through the real job flow and credential pool: every
+  question, answer and comment was stored, the 120 same-second questions
+  were paged within their second, the unknown tag failed permanently
+  (`partial`), a re-run converged to the same rows and fetched only the
+  missing profiles, and an incremental (`since`) run re-mined only the two
+  bumped questions and deleted the answers one of them had lost. Against
+  PostgreSQL (`TestSnapshotsOutOfOrder`), a late older snapshot, at equal or
+  older activity, didn't restore deleted answers and comments. The
+  filters and the completeness of embedded answers and comments were checked
+  against the live API. **Not yet run as a collection against the live
+  API.**
 - Frontend (frontend/ARCHITECTURE.md §9): the GitHub and Jira screens,
   login, user management, credential management, password change and the
   collections (Jobs) screen use this API, served from one origin (Vite's dev
@@ -1015,12 +1108,18 @@ TODO, in rough priority order:
 - Run a Jira collection against a live Jira Cloud site, and record the
   result above. The request shapes follow Atlassian's v3 OpenAPI spec; the
   `dev-status` responses are undocumented.
-- Stack Overflow collection jobs, dashboard and datasets: port from the
-  Python miner using the plan → page pattern.
+- Run a Stack Overflow collection against the live API with a real key,
+  and record the result above.
+- Stack Overflow dashboard (entity: a tag) and data removal (a tag's
+  questions), like Jira's.
+- Stack Overflow: comments, votes and deleted answers on questions that
+  weren't bumped are only refreshed by full runs (§4.5). An opt-in comment
+  sweep (`/questions/{ids}/comments` with `fromdate`) could add new comments
+  to incremental runs, at a request per 100 stored posts.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Frontend: Stack Overflow's screens once its jobs exist
-  (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are not
+- Frontend: Stack Overflow's screens. Its collections and datasets exist;
+  the overview waits for the dashboard (frontend/ARCHITECTURE.md §9). An API-key screen and detail views are not
   planned.
 
 ---
@@ -1042,4 +1141,5 @@ TODO, in rough priority order:
 | Local accounts, scs sessions + API keys, no JWT | lab-hosted instance with a same-origin SPA; instant revocation; scripts get API keys |
 | Lab-wide credential pool | data is shared across the lab; admins manage quota centrally |
 | Jira credentials used on any allowed site, one pinned per project, quota scoped by site | Atlassian API tokens belong to the account and Jira limits traffic per site; accounts see different projects, so mixing them within a collection could silently miss data; the host allowlist keeps pooled tokens away from servers a user names |
+| Stack Overflow keyset-paged on the sort field, nested data from one filter | page numbers skip questions deleted or bumped during a listing; embedded answers and comments are complete, so a page of 100 questions with everything is one request of the daily quota |
 | Sharded progress counters + periodic reconcile | no hot-row contention; no race on "last job finished" |

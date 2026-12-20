@@ -141,6 +141,7 @@ erDiagram
     jira_issue_changes ||--o{ jira_issue_change_items : has
     jira_issues ||--o{ jira_issue_commits : "linked to"
     stackoverflow_questions ||--o{ stackoverflow_answers : has
+    stackoverflow_questions ||--o{ stackoverflow_comments : "under"
 ```
 
 Mined data falls into two groups:
@@ -998,85 +999,113 @@ field, so a known value is never replaced by `NULL`.
 
 ## Stack Overflow
 
-Stack Overflow is a standalone source. Stack Exchange post and user IDs are
+Migration: `00007_stackoverflow.sql`. Stack Overflow is a standalone source,
+mined from the Stack Exchange API (v2.3) by tag. Post and user IDs are
 numeric and stored as `stackoverflow_id`. Only the `stackoverflow` site is
 supported; supporting other Stack Exchange sites would add a `site` column to
 every key.
 
-### `stackoverflow_questions` 📝
+- **Text** is stored as the API returns it with an unsafe filter: titles and
+  `body_markdown` as written, `body_html` as rendered HTML.
+- **Snapshots.** Stack Overflow has no update time, and comments, votes and
+  deleted or accepted answers don't change a question's last activity. A
+  question with everything under it is therefore one snapshot, ordered by
+  `(stackoverflow_last_activity_at, last_mined_at)`, where `last_mined_at` is
+  when the snapshot was requested (on questions, answers and comments).
+  A question snapshot older than the stored one is ignored entirely; when it
+  is stored, its answers and comments are written and those it no longer
+  lists, which were deleted, are removed. Tags and users take the latest
+  snapshot.
+- **Users** are filled from the user cards embedded in posts (a few fields)
+  and, with `users: true`, from full profiles. Deleted users have no ID, so
+  their posts' `owner_stackoverflow_id` is `NULL`.
 
-| Column | Type | Description |
-|---|---|---|
-| `stackoverflow_id` | `bigint` | Primary key (question ID) |
-| `owner_stackoverflow_id` | `bigint` | Asking user; `NULL` for deleted users |
-| `title` | `text` | |
-| `body_html`, `body_markdown` | `text` | |
-| `link` | `text` | |
-| `tag_names` | `text[]` | |
-| `score`, `up_vote_count`, `down_vote_count`, `view_count`, `favorite_count` | `integer` | |
-| `answer_count`, `comment_count` | `integer` | |
-| `is_answered` | `boolean` | |
-| `accepted_answer_stackoverflow_id` | `bigint` | |
-| `closed_reason` | `text` | |
-| `content_license` | `text` | e.g. `CC BY-SA 4.0` |
-| `stackoverflow_created_at`, `stackoverflow_last_activity_at`, `stackoverflow_last_edited_at`, `stackoverflow_closed_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+### `stackoverflow_questions` ✅
 
-### `stackoverflow_answers` 📝
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `stackoverflow_id` | `bigint` | | Primary key (question ID) |
+| `owner_stackoverflow_id` | `bigint` | ✓ | Asking user; `NULL` for deleted users |
+| `title` | `text` | | |
+| `body_html`, `body_markdown` | `text` | | |
+| `link` | `text` | | |
+| `tag_names` | `text[]` | | GIN-indexed, for filtering by tag |
+| `score`, `up_vote_count`, `down_vote_count`, `view_count`, `favorite_count` | `integer` | | `favorite_count` counts bookmarks |
+| `answer_count`, `comment_count` | `integer` | | |
+| `is_answered` | `boolean` | | |
+| `accepted_answer_stackoverflow_id` | `bigint` | ✓ | |
+| `closed_reason` | `text` | ✓ | e.g. `Duplicate` |
+| `content_license` | `text` | ✓ | e.g. `CC BY-SA 4.0` |
+| `stackoverflow_created_at`, `stackoverflow_last_activity_at` | `timestamptz` | | |
+| `stackoverflow_last_edited_at`, `stackoverflow_closed_at` | `timestamptz` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | `raw_payload` is the question minus its answers and comments |
 
-| Column | Type | Description |
-|---|---|---|
-| `stackoverflow_id` | `bigint` | Primary key (answer ID) |
-| `question_stackoverflow_id` | `bigint` | |
-| `owner_stackoverflow_id` | `bigint` | |
-| `body_html`, `body_markdown` | `text` | |
-| `link` | `text` | |
-| `score`, `up_vote_count`, `down_vote_count`, `comment_count` | `integer` | |
-| `is_accepted` | `boolean` | |
-| `content_license` | `text` | |
-| `stackoverflow_created_at`, `stackoverflow_last_activity_at`, `stackoverflow_last_edited_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+### `stackoverflow_answers` ✅
 
-### `stackoverflow_comments` 📝
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `stackoverflow_id` | `bigint` | | Primary key (answer ID) |
+| `question_stackoverflow_id` | `bigint` | | Indexed |
+| `owner_stackoverflow_id` | `bigint` | ✓ | |
+| `body_html`, `body_markdown` | `text` | | |
+| `link` | `text` | | |
+| `score`, `up_vote_count`, `down_vote_count`, `comment_count` | `integer` | | |
+| `is_accepted` | `boolean` | | |
+| `content_license` | `text` | ✓ | |
+| `stackoverflow_created_at`, `stackoverflow_last_activity_at` | `timestamptz` | | |
+| `stackoverflow_last_edited_at` | `timestamptz` | ✓ | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | `raw_payload` is the answer minus its comments |
 
-| Column | Type | Description |
-|---|---|---|
-| `stackoverflow_id` | `bigint` | Primary key (comment ID) |
-| `post_type` | `text` | `question` or `answer` |
-| `post_stackoverflow_id` | `bigint` | |
-| `owner_stackoverflow_id`, `reply_to_stackoverflow_id` | `bigint` | |
-| `body_html`, `body_markdown` | `text` | |
-| `score` | `integer` | |
-| `is_edited` | `boolean` | |
-| `content_license` | `text` | |
-| `stackoverflow_created_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+### `stackoverflow_comments` ✅
 
-### `stackoverflow_tags` 📝
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `stackoverflow_id` | `bigint` | | Primary key (comment ID) |
+| `question_stackoverflow_id` | `bigint` | | The question the comment is under, also for comments on its answers. Indexed |
+| `post_type` | `text` | | `question` or `answer` |
+| `post_stackoverflow_id` | `bigint` | | The commented post. Indexed |
+| `owner_stackoverflow_id`, `reply_to_stackoverflow_id` | `bigint` | ✓ | |
+| `body_html`, `body_markdown` | `text` | | |
+| `score` | `integer` | | |
+| `is_edited` | `boolean` | | |
+| `content_license` | `text` | ✓ | |
+| `stackoverflow_created_at` | `timestamptz` | | |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | |
 
-| Column | Type | Description |
-|---|---|---|
-| `name` | `text` | Primary key |
-| `question_count` | `integer` | |
-| `has_synonyms`, `is_moderator_only`, `is_required` | `boolean` | |
-| `synonym_names` | `text[]` | |
-| `stackoverflow_last_activity_at` | `timestamptz` | |
-| `first_mined_at`, `last_mined_at` | `timestamptz` | |
+### `stackoverflow_tags` ✅
 
-### `stackoverflow_users` 📝
+The tags collections were run for (questions' other tags are only in
+`tag_names`).
 
-| Column | Type | Description |
-|---|---|---|
-| `stackoverflow_id` | `bigint` | Primary key (site user ID) |
-| `network_account_id` | `bigint` | Stack Exchange network-wide account |
-| `display_name`, `user_type` | `text` | Type: `registered`, `unregistered`, `moderator`, … |
-| `location`, `website_url`, `profile_url`, `about_me` | `text` | |
-| `reputation`, `accept_rate` | `integer` | |
-| `question_count`, `answer_count`, `view_count`, `up_vote_count`, `down_vote_count` | `integer` | |
-| `gold_badge_count`, `silver_badge_count`, `bronze_badge_count` | `integer` | |
-| `is_employee` | `boolean` | |
-| `stackoverflow_created_at`, `stackoverflow_last_accessed_at`, `stackoverflow_last_modified_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `name` | `text` | | Primary key |
+| `question_count` | `integer` | | |
+| `has_synonyms`, `is_moderator_only`, `is_required` | `boolean` | | |
+| `synonym_names` | `text[]` | | Tags that are redirected to this one |
+| `stackoverflow_last_activity_at` | `timestamptz` | ✓ | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
+
+### `stackoverflow_users` ✅
+
+A row is created from the first user card seen. Cards set `network_account_id`,
+`display_name`, `user_type`, `profile_url`, `reputation` and `accept_rate`, and
+never clear the other columns; with `users: true` the full profile fills the
+rest. A `NULL` `stackoverflow_created_at` means the profile wasn't fetched.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `stackoverflow_id` | `bigint` | | Primary key (site user ID) |
+| `network_account_id` | `bigint` | ✓ | Stack Exchange network-wide account |
+| `display_name` | `text` | ✓ | |
+| `user_type` | `text` | | `registered`, `unregistered`, `moderator`, `team_admin` |
+| `location`, `website_url`, `profile_url`, `about_me` | `text` | ✓ | `about_me` is HTML |
+| `reputation`, `accept_rate` | `integer` | ✓ | |
+| `question_count`, `answer_count`, `view_count`, `up_vote_count`, `down_vote_count` | `integer` | ✓ | Profile only |
+| `gold_badge_count`, `silver_badge_count`, `bronze_badge_count` | `integer` | ✓ | Profile only |
+| `is_employee` | `boolean` | ✓ | Profile only |
+| `stackoverflow_created_at`, `stackoverflow_last_accessed_at`, `stackoverflow_last_modified_at` | `timestamptz` | ✓ | Profile only |
+| `raw_payload`, `first_mined_at`, `last_mined_at` | | | `raw_payload` is the profile, or the latest card until the profile is fetched |
 
 ---
 

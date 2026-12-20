@@ -1,0 +1,223 @@
+{
+ "items": [
+  {
+   "tags": [
+    "java",
+    "c++",
+    "performance",
+    "cpu-architecture",
+    "branch-prediction"
+   ],
+   "comments": [
+    {
+     "owner": {
+      "account_id": 7428050,
+      "reputation": 923,
+      "user_id": 5649936,
+      "user_type": "registered",
+      "profile_image": "https://www.gravatar.com/avatar/661e20ca103f2357646581face8787be?s=256&d=identicon&r=PG&f=y&so-version=2",
+      "display_name": "Šimon Hrabec",
+      "link": "https://stackoverflow.com/users/5649936/%c5%a0imon-hrabec"
+     },
+     "edited": false,
+     "score": 170,
+     "post_type": "question",
+     "creation_date": 1526042708,
+     "post_id": 11227809,
+     "comment_id": 87601479,
+     "content_license": "CC BY-SA 4.0",
+     "body_markdown": "Another observation is that you don't need to sort the array, but you just need to partition it with the value 128. Sorting is n*log(n), whereas partitioning is",
+     "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array#comment87601479_11227809",
+     "body": "Another observation is that you don&#39;t need to sort the array, but you just need to partition it with the value 128. Sorting is n*log(n), whereas partitionin"
+    },
+    {
+     "owner": {
+      "user_type": "does_not_exist",
+      "display_name": "user123"
+     },
+     "reply_to_user": {
+      "account_id": 1363207,
+      "reputation": 1490,
+      "user_id": 1300177,
+      "user_type": "registered",
+      "accept_rate": 93,
+      "profile_image": "https://www.gravatar.com/avatar/4996dd0400f07c6dd5776f5498c04aea?s=256&d=identicon&r=PG",
+      "display_name": "screwnut",
+      "link": "https://stackoverflow.com/users/1300177/screwnut"
+     },
+     "edited": false,
+     "score": 70,
+     "post_type": "question",
+     "creation_date": 1601886376,
+     "post_id": 11227809,
+     "comment_id": 113534273,
+     "content_license": "CC BY-SA 4.0",
+     "body_markdown": "@screwnut here's an experiment which would show that partitioning is sufficient: create an unsorted but partitioned array with otherwise random contents. Measur",
+     "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array#comment113534273_11227809",
+     "body": "@screwnut here&#39;s an experiment which would show that partitioning is sufficient: create an unsorted but partitioned array with otherwise random contents. Me"
+    },
+    {
+     "owner": {
+      "account_id": 29830,
+      "reputation": 26792,
+      "user_id": 80869,
+      "user_type": "registered",
+      "accept_rate": 88,
+      "profile_image": "https://www.gravatar.com/avatar/9bbc889e004a59ecb988a70226cdd9c1?s=256&d=identicon&r=PG",
+      "display_name": "Piotr Czapla",
+      "link": "https://stackoverflow.com/users/80869/piotr-czapla"
+     },
+     "edited": false,
+     "score": 63,
+     "post_type": "question",
+     "creation_date": 1617181625,
+     "post_id": 11227809,
+     "comment_id": 118229765,
+     "content_license": "CC BY-SA 4.0",
+     "body_markdown": "Btw. on Apple M1 the code runs in 17 sec unsorted, and in 7 sec sorted, so the branch prediction penalty isn't that bad on risc architecture.",
+     "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array#comment118229765_11227809",
+     "body": "Btw. on Apple M1 the code runs in 17 sec unsorted, and in 7 sec sorted, so the branch prediction penalty isn&#39;t that bad on risc architecture.",
+     "reply_to_user": {
+      "account_id": 7428050,
+      "reputation": 923,
+      "user_id": 5649936,
+      "user_type": "registered",
+      "profile_image": "https://www.gravatar.com/avatar/661e20ca103f2357646581face8787be?s=256&d=identicon&r=PG&f=y&so-version=2",
+      "display_name": "Šimon Hrabec",
+      "link": "https://stackoverflow.com/users/5649936/%c5%a0imon-hrabec"
+     }
+    }
+   ],
+   "answers": [
+    {
+     "comments": [
+      {
+       "owner": {
+        "account_id": 257205,
+        "reputation": 1288,
+        "user_id": 538458,
+        "user_type": "registered",
+        "profile_image": "https://i.sstatic.net/6tkJq.jpg?s=256",
+        "display_name": "Adam Freeman",
+        "link": "https://stackoverflow.com/users/538458/adam-freeman"
+       },
+       "edited": false,
+       "score": 177,
+       "post_type": "answer",
+       "creation_date": 1411498692,
+       "post_id": 11227877,
+       "comment_id": 40722655,
+       "content_license": "CC BY-SA 3.0",
+       "body_markdown": "Does branch prediction work better on sorted arrays vs. arrays with different patterns?  For example, for the array --> { 10, 5, 20, 10, 40, 20, ... } the next ",
+       "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array/11227877#comment40722655_11227877",
+       "body": "Does branch prediction work better on sorted arrays vs. arrays with different patterns?  For example, for the array --&gt; { 10, 5, 20, 10, 40, 20, ... } the ne"
+      },
+      {
+       "owner": {
+        "account_id": 3871445,
+        "reputation": 3227,
+        "user_id": 3206624,
+        "user_type": "registered",
+        "accept_rate": 94,
+        "profile_image": "https://www.gravatar.com/avatar/c1eb194b8aa43884b0ab35aed18648a9?s=256&d=identicon&r=PG&f=y&so-version=2",
+        "display_name": "Agrim Pathak",
+        "link": "https://stackoverflow.com/users/3206624/agrim-pathak"
+       },
+       "edited": false,
+       "score": 225,
+       "post_type": "answer",
+       "creation_date": 1414655518,
+       "post_id": 11227877,
+       "comment_id": 41900025,
+       "content_license": "CC BY-SA 3.0",
+       "body_markdown": "So basically everything I conventionally learned about big-O is out of the window?  Better to incur a sorting cost than a branching cost?",
+       "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array/11227877#comment41900025_11227877",
+       "body": "So basically everything I conventionally learned about big-O is out of the window?  Better to incur a sorting cost than a branching cost?"
+      }
+     ],
+     "owner": {
+      "account_id": 996105,
+      "reputation": 184664,
+      "user_id": 1011995,
+      "user_type": "registered",
+      "profile_image": "https://i.sstatic.net/Jca5Q.jpg?s=256",
+      "display_name": "Daniel Fischer",
+      "link": "https://stackoverflow.com/users/1011995/daniel-fischer"
+     },
+     "comment_count": 13,
+     "down_vote_count": 21,
+     "up_vote_count": 4789,
+     "is_accepted": false,
+     "score": 4768,
+     "last_activity_date": 1470383590,
+     "last_edit_date": 1592644375,
+     "creation_date": 1340805285,
+     "answer_id": 11227877,
+     "question_id": 11227809,
+     "content_license": "CC BY-SA 4.0",
+     "body_markdown": "**Branch prediction.**\n\n  With a sorted array, the condition `data[c] >= 128` is first `false` for a streak of values, then becomes `true` for all later values.",
+     "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array/11227877#11227877",
+     "body": "<p><strong>Branch prediction.</strong></p>\n<p>With a sorted array, the condition <code>data[c] &gt;= 128</code> is first <code>false</code> for a streak of valu"
+    },
+    {
+     "owner": {
+      "account_id": 1021317,
+      "reputation": 31296,
+      "user_id": 1031591,
+      "user_type": "registered",
+      "accept_rate": 71,
+      "profile_image": "https://i.sstatic.net/s3MiH.jpg?s=256",
+      "display_name": "atlaste",
+      "link": "https://stackoverflow.com/users/1031591/atlaste"
+     },
+     "comment_count": 0,
+     "down_vote_count": 3,
+     "up_vote_count": 1635,
+     "is_accepted": false,
+     "score": 1632,
+     "last_activity_date": 1547614041,
+     "last_edit_date": 1547614041,
+     "creation_date": 1366784788,
+     "answer_id": 16184827,
+     "question_id": 11227809,
+     "content_license": "CC BY-SA 4.0",
+     "body_markdown": "I just read up on this question and its answers, and I feel an answer is missing.\r\n\r\nA common way to eliminate branch prediction that I've found to work particu",
+     "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array/16184827#16184827",
+     "body": "<p>I just read up on this question and its answers, and I feel an answer is missing.</p>\n\n<p>A common way to eliminate branch prediction that I've found to work",
+     "comments": []
+    }
+   ],
+   "owner": {
+    "account_id": 31692,
+    "reputation": 507517,
+    "user_id": 87234,
+    "user_type": "registered",
+    "accept_rate": 100,
+    "profile_image": "https://i.sstatic.net/FkjBe.png?s=256",
+    "display_name": "GManNickG",
+    "link": "https://stackoverflow.com/users/87234/gmannickg"
+   },
+   "comment_count": 14,
+   "is_answered": true,
+   "view_count": 2080217,
+   "favorite_count": 0,
+   "down_vote_count": 116,
+   "up_vote_count": 27665,
+   "protected_date": 1399067470,
+   "accepted_answer_id": 11227902,
+   "answer_count": 25,
+   "score": 27550,
+   "last_activity_date": 1788489410,
+   "creation_date": 1340805096,
+   "last_edit_date": 1775626532,
+   "question_id": 11227809,
+   "body_markdown": "In this C++ code, sorting the data (*before* the timed region) makes the primary loop ~6x faster:\r\n\r\n```c++\r\n#include <algorithm>\r\n#include <ctime>\r\n#include <i",
+   "link": "https://stackoverflow.com/questions/11227809/why-is-conditional-processing-of-a-sorted-array-faster-than-of-an-unsorted-array",
+   "title": "Why is conditional processing of a sorted array faster than of an unsorted array?",
+   "body": "<p>In this C++ code, sorting the data (<em>before</em> the timed region) makes the primary loop ~6x faster:</p>\n<pre class=\"lang-cpp prettyprint-override\"><code"
+  }
+ ],
+ "has_more": true,
+ "quota_max": 10000,
+ "quota_remaining": 9876
+}

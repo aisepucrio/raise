@@ -498,8 +498,8 @@ Still to do:
 
 | Area | Notes |
 |---|---|
-| Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Stack Overflow is left), drive them from `GET /api/platforms`. |
-| Stack Overflow | Its Go collection jobs are TODO (backend-go architecture.md §12). Its frontend module (built for the Django API) was removed; once the backend has it, add its modules to `registry.ts` on the generic dashboard, dataset and collection modules (as Jira's are), remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. |
+| Platform catalogue | Sources and sections stay hard-coded for now. Once the Go backend reaches parity with the old one (Stack Overflow's dashboard is left), drive them from `GET /api/platforms`. |
+| Stack Overflow | The Go backend has its collections (`tags`, `created_since`, `created_until`, `since`, `users`) and datasets (`questions`, `answers`, `comments`, `tags`, `users`), but no dashboard yet (backend-go architecture.md §4.5, §12). Its frontend module (built for the Django API) was removed; add its modules to `registry.ts` on the generic dashboard, dataset and collection modules (as Jira's are), remove it from `unavailableSourceReasons`, and give its collections a label on the Jobs page. |
 
 Not planned:
 
