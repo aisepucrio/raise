@@ -15,7 +15,7 @@ organisation, API contracts, known gaps, and planned work.
 
 - Node.js **22.12 or newer** on the Node 22 line, or a newer supported Node
   version. The Docker image uses Node 22; the locked Vite tooling requires
-  `^20.19.0 || >=22.12.0` (the previous Node 18 recommendation is obsolete).
+  `^20.19.0 || >=22.12.0`.
 - npm and the committed [`package-lock.json`](package-lock.json).
 - A running API (`api` and `worker`, see the
   [backend README](../backend/README.md)) for every screen except Storybook.
@@ -58,9 +58,9 @@ then add other users on the **Users** screen.
 | `API_PROXY_TARGET` | Where `npm run dev` proxies `/api/` and `/healthz`. Default `http://localhost:8000`; Compose sets `http://api:8000`. Read by `vite.config.js` only, never bundled. |
 | `IS_DEBUG` | Used only by the container's `run.sh`. The exact string `False` selects the build watcher; any other value selects the Vite dev server. |
 
-Vite embeds `VITE_*` values into the browser bundle at build time. Restart the
-dev server after changing an env file; rebuild a production bundle after changing
-its API URL. These values are public: backend mining credentials belong on the
+The bundle reads no environment variables: the API is always on the same
+origin. Restart the dev server after changing an env file. Vite would embed any
+`VITE_*` value in the public bundle, so mining credentials belong on the
 backend, never in frontend environment variables.
 
 ## Commands and checks
@@ -140,7 +140,7 @@ routes such as `/preview`, and route API requests to the configured backend.
 - [Frontend architecture](ARCHITECTURE.md).
 - [Backend setup and configuration](../backend/README.md).
 - [Backend architecture and HTTP conventions](../backend/architecture.md).
-- [Go database schema and field naming](../backend/database.md).
+- [Database schema and field naming](../backend/database.md).
 
 Keep this README in sync with commands, configuration, and serving changes;
 update ARCHITECTURE.md when routes, source modules, or API contracts change.
