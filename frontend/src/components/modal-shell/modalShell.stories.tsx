@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { Button } from "@/components/button";
 
@@ -58,6 +59,7 @@ const meta = {
     ),
   ],
   args: {
+    onClose: fn(),
     open: true,
     title: "Add repository",
     subtitle: "Use owner/repo or paste the GitHub URL.",

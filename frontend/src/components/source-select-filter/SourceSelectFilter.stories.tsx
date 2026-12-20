@@ -99,7 +99,7 @@ const meta = {
 } satisfies Meta<typeof SourceSelectFilter>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof SourceSelectFilter>;
 
 export const Default: Story = {
   render: () => <InteractiveDemo />,

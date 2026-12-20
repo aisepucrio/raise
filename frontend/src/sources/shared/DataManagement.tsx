@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Trash2 } from "lucide-react";
 
 import { Button } from "@/components/button";
@@ -217,9 +217,15 @@ export function TypedDeleteModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const matchesConfirm = typed.trim() === confirmValue;
 
-  useEffect(() => {
-    if (!open) setTyped("");
-  }, [open]);
+  // Clears the draft when the modal closes (adjusting state during render,
+  // not in an effect, avoids an extra render with the stale draft).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) {
+      setTyped("");
+    }
+  }
 
   function close() {
     if (isPending) return;

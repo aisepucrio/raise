@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { CollectHeader } from "./CollectHeader";
 
@@ -29,6 +30,7 @@ const meta = {
     },
   },
   args: {
+    onAddClick: fn(),
     title: "GitHub Collect",
     description: "Configure repositories and optional date range.",
     addButtonText: "Add repository",

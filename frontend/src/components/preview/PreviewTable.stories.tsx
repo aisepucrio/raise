@@ -177,7 +177,7 @@ const meta = {
 } satisfies Meta<typeof PreviewTable>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof PreviewTable>;
 
 export const Default: Story = {
   render: () => <InteractiveDemo />,

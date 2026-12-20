@@ -100,29 +100,31 @@ export const PressedByDefault: Story = {
   },
 };
 
+function ExternallyControlledDemo() {
+  const [pressed, setPressed] = useState(false);
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <SelectionButton
+        text="Pull requests"
+        pressed={pressed}
+        onPressedChange={setPressed}
+        fullWidth={false}
+      />
+
+      <button
+        type="button"
+        onClick={() => setPressed((value) => !value)}
+        className="rounded-md border border-(--color-secondary-soft) px-3 py-2 text-sm"
+      >
+        Toggle from outside
+      </button>
+    </div>
+  );
+}
+
 export const ExternallyControlled: Story = {
-  render: () => {
-    const [pressed, setPressed] = useState(false);
-
-    return (
-      <div className="flex flex-wrap items-center gap-3">
-        <SelectionButton
-          text="Pull requests"
-          pressed={pressed}
-          onPressedChange={setPressed}
-          fullWidth={false}
-        />
-
-        <button
-          type="button"
-          onClick={() => setPressed((value) => !value)}
-          className="rounded-md border border-(--color-secondary-soft) px-3 py-2 text-sm"
-        >
-          Toggle from outside
-        </button>
-      </div>
-    );
-  },
+  render: () => <ExternallyControlledDemo />,
   parameters: {
     docs: {
       description: {

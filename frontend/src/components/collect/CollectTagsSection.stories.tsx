@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { CollectTagsSection } from "./CollectTagsSection";
 
@@ -31,6 +32,7 @@ const meta = {
     },
   },
   args: {
+    onRemoveItem: fn(),
     title: "Repositories",
     emptyMessage:
       'No repositories added yet. Click the "Add repository" button above to get started.',

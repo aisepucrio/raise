@@ -16,7 +16,7 @@ const config: StorybookConfig = {
   async viteFinal(baseConfig) {
     return mergeConfig(baseConfig, {
       plugins: [tailwindcss()],
-      resolves: {
+      resolve: {
         alias: {
           "@": fileURLToPath(new URL("../src", import.meta.url)),
         },

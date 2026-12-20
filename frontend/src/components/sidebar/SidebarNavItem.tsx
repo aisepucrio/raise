@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { ChevronUp, type LucideIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import SidebarNavSubItem, {
@@ -30,16 +30,17 @@ export default function SidebarNavItem({
 }: SidebarNavItemProps) {
   const hasSubItems = subItems.length > 0;
   const hasActiveSubItem = subItems.some((item) => item.active);
+  // An active sub-item always expands the group, on mount and whenever one
+  // becomes active (adjusted during render rather than in an effect).
   const [expanded, setExpanded] = useState(
-    defaultExpanded ?? hasActiveSubItem,
+    hasActiveSubItem || (defaultExpanded ?? false),
   );
+  const [hadActiveSubItem, setHadActiveSubItem] = useState(hasActiveSubItem);
+  if (hasActiveSubItem !== hadActiveSubItem) {
+    setHadActiveSubItem(hasActiveSubItem);
+    if (hasActiveSubItem) setExpanded(true);
+  }
   const isMainItemActive = active || hasActiveSubItem;
-
-  useEffect(() => {
-    if (hasSubItems && hasActiveSubItem) {
-      setExpanded(true);
-    }
-  }, [hasSubItems, hasActiveSubItem]);
 
   const handleMainItemClick = () => {
     if (hasSubItems) {

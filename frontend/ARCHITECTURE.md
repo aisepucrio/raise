@@ -11,7 +11,10 @@ The app uses React 19, React Router 7, TanStack Query 5, and Axios. Vite 7 build
 the TypeScript/TSX application. Tailwind CSS 4 and CSS variables style internal
 components; Lucide supplies icons, Nivo renders
 line charts, Motion supplies animation, and Sonner supplies toast notifications.
-Storybook 10 provides component examples; Vitest 4 runs unit tests.
+Storybook 10 provides component examples; Vitest 4 runs unit tests. `tsc`
+type-checks (it gates `npm run build`), and ESLint lints JS and TS with
+typescript-eslint and the React hooks rules; CI runs both
+(`.github/workflows/tests.yml`).
 
 [`src/main.tsx`](src/main.tsx) mounts the app in React StrictMode with:
 
@@ -524,11 +527,15 @@ When adding a source or section within this structure:
 
 - Request/response types are handwritten; there is no generated OpenAPI client
   or runtime response validation. Preview rows are untyped records.
-- `npm run build` uses Vite without `tsc`, and there is no type-check script.
-  `npx tsc --noEmit -p tsconfig.json` reports errors in Storybook stories and
-  the line chart's colour prop.
-- ESLint's configured file pattern covers JS/JSX only. It does not lint most
-  application code in TS/TSX.
+- `tsconfig.json` does not enable `strict`, and ESLint uses typescript-eslint's
+  `recommended` rules, not the type-aware ones.
+- `react-refresh/only-export-components` only warns: some modules export
+  helpers next to components (`DataManagement.tsx`, `CollectNotices.tsx`,
+  `theme-context.tsx`, `formatDateItem.tsx`, `formatStatusItem.tsx`,
+  `loginPath` in `RequireAuth.tsx`, and the `*Collections.tsx` describers), so
+  editing them reloads the page instead of hot-updating it.
+- `DatasetPreview.tsx` syncs cursor pagination and sort state in effects,
+  with explicit `react-hooks/set-state-in-effect` exceptions.
 - Vitest uses a Node environment. It covers the collection URL parsers, the
   GitHub, Jira and Stack Overflow collection-parameter builders, the API contract helpers
   (`shared.test.ts`, `OverviewShared.test.ts`) and the preview-export and

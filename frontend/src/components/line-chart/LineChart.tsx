@@ -23,7 +23,7 @@ export interface LineChartProps {
   emptyMessage?: string;
 
   // Optional: fixed colors (by index) or resolver function (by id)
-  colors?: string[] | ((serie: { id: string }) => string);
+  colors?: string[] | ((serie: { id: string | number }) => string);
 }
 
 // Nivo may render black if the series color is passed the `var(--token)`.

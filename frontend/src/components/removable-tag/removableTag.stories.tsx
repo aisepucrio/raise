@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { RemovableTag } from "./removableTag";
 
@@ -19,6 +20,7 @@ const meta = {
     },
   },
   args: {
+    onRemove: fn(),
     label: "openai/openai-python",
   },
   parameters: {

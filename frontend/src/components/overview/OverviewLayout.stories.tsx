@@ -46,7 +46,7 @@ const meta = {
 } satisfies Meta<typeof OverviewLayout>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof OverviewLayout>;
 
 export const Default: Story = {
   render: () => (

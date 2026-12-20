@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { CollectFormModal } from "@/components/collect";
 import { FormInput } from "@/components/form";
@@ -47,11 +47,16 @@ export default function JiraCollectModal({
     (key) => !containsItemIgnoreCase(projects, key),
   );
 
-  useEffect(() => {
-    if (open) return;
-    setInput("");
-    setError(null);
-  }, [open]);
+  // Clears the draft when the modal closes (adjusting state during render,
+  // not in an effect, avoids an extra render with the stale draft).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) {
+      setInput("");
+      setError(null);
+    }
+  }
 
   function add(key: string, fromSite?: string) {
     if (containsItemIgnoreCase(projects, key)) {

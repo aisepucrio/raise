@@ -116,7 +116,7 @@ const meta = {
 } satisfies Meta<typeof TablePaginationFooter>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof TablePaginationFooter>;
 
 export const Default: Story = {
   render: () => <InteractiveDemo />,

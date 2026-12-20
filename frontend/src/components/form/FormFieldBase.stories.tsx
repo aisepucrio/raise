@@ -76,7 +76,7 @@ const meta = {
 } satisfies Meta<typeof FormFieldBase>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof FormFieldBase>;
 
 export const WithHint: Story = {
   args: {},

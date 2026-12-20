@@ -48,14 +48,17 @@ export function StartEndDateFilter({
   endWrapperClassName,
 }: StartEndDateFilterProps) {
   // Centralized derived state: normalizes range, clears invalid values, computes input min/max.
+  // Depends on the bounds, not the dateRange object, which callers may recreate each render.
+  const minDate = dateRange?.minDate;
+  const maxDate = dateRange?.maxDate;
   const resolvedDateState = useMemo(
     () =>
       resolveStartEndDateState({
         startDate,
         endDate,
-        dateRange,
+        dateRange: { minDate, maxDate },
       }),
-    [startDate, endDate, dateRange?.minDate, dateRange?.maxDate],
+    [startDate, endDate, minDate, maxDate],
   );
 
   // When range changes, sync external state by removing invalid dates.

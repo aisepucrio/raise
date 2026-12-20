@@ -106,7 +106,7 @@ const meta = {
 } satisfies Meta<typeof CodePreviewModal>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof CodePreviewModal>;
 
 export const Default: Story = {
   render: () => <InteractiveDemo />,

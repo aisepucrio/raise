@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { KeyRound, RefreshCw, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/button";
@@ -81,15 +81,13 @@ export default function CredentialsPage() {
     [platformsQuery.data],
   );
 
-  const [platformId, setPlatformId] = useState<PlatformId | "">("");
+  const [selectedPlatformId, setPlatformId] = useState<PlatformId | "">("");
   const [kindName, setKindName] = useState("");
   const [label, setLabel] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
 
   // Defaults to the first platform (GitHub) once the catalogue loads.
-  useEffect(() => {
-    if (!platformId && platforms.length > 0) setPlatformId(platforms[0].id);
-  }, [platformId, platforms]);
+  const platformId = selectedPlatformId || platforms[0]?.id || "";
 
   const platform = platforms.find((p) => p.id === platformId);
   const kind =

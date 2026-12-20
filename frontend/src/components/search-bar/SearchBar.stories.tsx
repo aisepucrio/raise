@@ -83,7 +83,7 @@ const meta = {
 } satisfies Meta<typeof SearchBar>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof SearchBar>;
 
 export const Default: Story = {
   render: () => <InteractiveDemo />,

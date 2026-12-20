@@ -70,23 +70,24 @@ Run these from `frontend/`:
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Vite development server, normally port 5173. |
-| `npm run build` | Build static assets into `dist/`. |
+| `npm run build` | Type-check, then build static assets into `dist/`. |
 | `npm run preview` | Serve the built `dist/` locally, normally port 4173. Run the build first. |
 | `npm run start` | Run `vite build --watch`; writes `dist/` as files change. **Does not start an HTTP server.** |
 | `npm test` | Run Vitest once in the Node environment. |
 | `npm run test:watch` | Run Vitest in watch mode. |
-| `npm run lint` | Run the current ESLint configuration. |
+| `npm run typecheck` | Type-check the application and stories with `tsc --noEmit`. |
+| `npm run lint` | Run ESLint (with typescript-eslint and the React hooks rules) over JS and TS. |
 | `npm run storybook` | Start the component catalogue on port 6006. |
 | `npm run build-storybook` | Build the static catalogue into `storybook-static/`. |
 
-For frontend changes, run `npm test`, `npm run build`, and `npm run lint`.
-For shared UI changes, also inspect the relevant Storybook stories.
+For frontend changes, run `npm run typecheck`, `npm run lint`, `npm test` and
+`npm run build`. CI (the `frontend` job in
+[`.github/workflows/tests.yml`](../.github/workflows/tests.yml)) runs these and
+`npm run build-storybook`, and fails on any type error or lint error. For
+shared UI changes, also inspect the relevant Storybook stories.
 
-Checks have limits: `build` runs Vite without a TypeScript type-checking step,
-and ESLint currently targets only `.js`/`.jsx`, not `.ts`/`.tsx`. Run
-`npx tsc --noEmit -p tsconfig.json` by hand: it reports errors in Storybook
-stories and the line chart's colour prop, so
-check that no new ones appear. The unit suite covers collection URL parsers, the GitHub,
+`npm run start` (the Docker production path) runs `vite build --watch` without
+type-checking. The unit suite covers collection URL parsers, the GitHub,
 Jira and Stack Overflow collection-parameter builders, the API contract helpers (date windows,
 dataset query strings, dashboard cards and series) and the export and delete
 guards; it does not test rendered pages or end-to-end flows. See the architecture document's

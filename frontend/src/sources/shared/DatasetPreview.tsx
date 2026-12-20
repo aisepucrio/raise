@@ -233,13 +233,17 @@ export function DatasetPreview({
       enabled: Boolean(datasetInfo),
     },
   );
-  const rows = previewQuery.data?.results ?? [];
+  const rows = useMemo(
+    () => previewQuery.data?.results ?? [],
+    [previewQuery.data],
+  );
   const totalItems = previewQuery.data?.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalItems / rowsPerPage));
 
   // Persist the reset whenever filterSignature changes so returning to a
   // previous filter (e.g. clearing a search) never restores an obsolete page.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cursor pagination follows the filter signature and settled responses; see the comment above.
     setPagination((current) =>
       current.signature === filterSignature
         ? current
@@ -256,6 +260,7 @@ export function DatasetPreview({
     : undefined;
   useEffect(() => {
     if (!isSettledPreview) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cursor pagination follows the filter signature and settled responses; see the comment above.
     setPagination((current) => {
       const baseCursors =
         current.signature === filterSignature ? current.cursors : [undefined];
@@ -285,6 +290,7 @@ export function DatasetPreview({
   useEffect(() => {
     if (!previewQuery.isSuccess || previewQuery.isPlaceholderData) return;
     if (currentPage <= totalPages) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cursor pagination follows the filter signature and settled responses; see the comment above.
     handlePageChange(Math.min(totalPages, cursors.length));
   }, [
     previewQuery.isSuccess,
@@ -304,6 +310,7 @@ export function DatasetPreview({
   // Clears sorting when the sorted column disappears or becomes hidden.
   useEffect(() => {
     if (!isPreviewSortInvalid(sortState, columns, hiddenColumns)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- columns come from the response, so the reset must follow it.
     setSortState(null);
   }, [sortState, columns, hiddenColumns]);
 

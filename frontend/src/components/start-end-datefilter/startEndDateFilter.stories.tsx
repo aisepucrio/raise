@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 import { Button } from "@/components/button";
 import { StartEndDateFilter } from "./startEndDateFilter";
 import type { StartEndDateRange } from "./startEndDateFilter.utils";
@@ -23,13 +24,14 @@ function InteractiveDateRangeDemo() {
     [source],
   );
 
-  // Simulates external source + date-range change.
-  useEffect(() => {
-    if (source === "source-b") {
+  // Simulates an external source change that also moves the dates.
+  function selectSource(next: "source-a" | "source-b") {
+    setSource(next);
+    if (next === "source-b") {
       setStartDate("2026-01-20");
       setEndDate("2026-02-20");
     }
-  }, [source]);
+  }
 
   return (
     <div className="space-y-3">
@@ -40,7 +42,7 @@ function InteractiveDateRangeDemo() {
           fullWidth={false}
           variant="selectable"
           selected={source === "source-a"}
-          onClick={() => setSource("source-a")}
+          onClick={() => selectSource("source-a")}
         />
         <Button
           text="Source B"
@@ -48,7 +50,7 @@ function InteractiveDateRangeDemo() {
           fullWidth={false}
           variant="selectable"
           selected={source === "source-b"}
-          onClick={() => setSource("source-b")}
+          onClick={() => selectSource("source-b")}
         />
       </div>
 
@@ -148,6 +150,8 @@ const meta = {
     },
   },
   args: {
+    onStartDateChange: fn(),
+    onEndDateChange: fn(),
     idPrefix: "storybook-start-end-filter",
     startDate: "2026-01-05",
     endDate: "2026-02-10",

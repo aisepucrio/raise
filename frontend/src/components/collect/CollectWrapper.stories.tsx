@@ -33,7 +33,7 @@ const meta = {
 } satisfies Meta<typeof CollectWrapper>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof CollectWrapper>;
 
 export const Default: Story = {
   render: () => (

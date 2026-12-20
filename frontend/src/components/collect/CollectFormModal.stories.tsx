@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { FormInput } from "@/components/form";
 import { CollectFormModal } from "./CollectFormModal";
@@ -55,6 +56,8 @@ const meta = {
     },
   },
   args: {
+    onClose: fn(),
+    onConfirm: fn(),
     open: true,
     title: "Add repository",
     subtitle: "Use owner/repo or paste the GitHub URL.",
@@ -73,7 +76,7 @@ const meta = {
 } satisfies Meta<typeof CollectFormModal>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof CollectFormModal>;
 
 export const Default: Story = {
   render: (args) => (

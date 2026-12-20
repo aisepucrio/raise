@@ -155,7 +155,7 @@ const meta = {
 } satisfies Meta<typeof PreviewHeader>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<typeof PreviewHeader>;
 
 export const WithFilters: Story = {
   render: () => <InteractiveDemo withOptionalFilters />,

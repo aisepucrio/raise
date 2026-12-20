@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
 
 import { PreviewCellModal } from "./PreviewCellModal";
 
@@ -7,6 +8,7 @@ const meta = {
   component: PreviewCellModal,
   tags: ["autodocs"],
   args: {
+    onClose: fn(),
     open: true,
     value: {
       id: 1,
