@@ -1,24 +1,16 @@
-# syntax=docker/dockerfile:1
-FROM python:3.13-slim
-ENV PYTHONUNBUFFERED=1
-ENV UV_LINK_MODE=copy
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
 
-RUN apt-get update && apt-get install -y \
-    git \
-    build-essential \
-    curl \
-    netcat-openbsd \
-    postgresql-client \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-ADD https://astral.sh/uv/install.sh /uv-installer.sh
-RUN sh /uv-installer.sh && rm /uv-installer.sh
-ENV PATH="/root/.local/bin/:$PATH"
-
-WORKDIR /app
-COPY --chmod=755 . /app/
-RUN uv sync
-
-RUN chmod +x ./start.sh
-CMD ["/bin/bash", "./start.sh"]
+FROM alpine:3.22
+# git is required by the worker for local repository mining.
+RUN apk add --no-cache git ca-certificates \
+ && adduser -D -u 10001 raise \
+ && mkdir -p /data/mirrors && chown raise:raise /data/mirrors
+COPY --from=build /out/ /usr/local/bin/
+USER raise
+ENV GIT_MIRROR_DIR=/data/mirrors
+CMD ["api"]

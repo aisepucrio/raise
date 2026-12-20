@@ -353,11 +353,6 @@ from a branch or tag).
 Migration: `00004_git.sql`. Files changed by each non-merge commit, with rename
 detection.
 
-Code complexity metrics (the old backend's per-file and per-method Lizard
-complexity, through pydriller) are not mined, by design: they need
-language-specific parsing of every file version, and can be computed from the
-mirror or the diffs with external tools.
-
 | Column | Type | Null | Description |
 |---|---|:-:|---|
 | `sha` | `text` | | → `commits.sha`; part of the primary key |
@@ -683,7 +678,7 @@ GitHub are kept.
 | `first_mined_at`, `last_mined_at` | `timestamptz` | | |
 
 GraphQL has no `target_commitish` (the branch a new tag is created from), so
-the planned column was replaced by `tag_commit_sha`.
+`tag_commit_sha` stores the commit the tag points to instead.
 
 ### `github_release_assets` ✅
 
@@ -837,7 +832,9 @@ by `site_id`. Jira's own IDs are numeric strings, stored as `text` in
   mentions, emoji and links, one line per block, tab-separated table cells).
 - **`raw_payload`** is the object as Jira returned it. For issues it holds
   every field, custom fields included (story points, …), minus the comments
-  and worklogs, which have their own tables.
+  and worklogs, which have their own tables. Checklists, which come from
+  marketplace apps rather than Jira itself, get no table of their own: a
+  checklist kept in a custom field is in `raw_payload`.
 - **Mutable rows** with a Jira update time (issues, comments, worklogs) follow
   the usual `jira_updated_at` guard. Projects, sprints and users have none, so
   the latest snapshot wins. Links, an issue's sprints and (with `commits`)

@@ -1,7 +1,7 @@
 # Raise backend (Go): architecture
 
-This is the rewrite of the Django/Celery backend. The database schema and its
-naming conventions are described separately in [database.md](database.md). Raise is a data repository and
+This describes Raise's backend. The database schema and its naming
+conventions are described separately in [database.md](database.md). Raise is a data repository and
 mining tool, deployed once per research lab. It mines large amounts of data from
 software-engineering platforms (git repositories, GitHub, GitLab, Jira, Stack
 Overflow) and stores it for analysis.
@@ -55,7 +55,7 @@ transaction.
 ## 2. Code layout
 
 ```
-backend-go/
+backend/
 ├── cmd/{api,worker,raisectl}/   entry points: flags, signals, call into app
 ├── internal/
 │   ├── app/                     composition root: config, wiring, no domain logic
@@ -430,7 +430,7 @@ POST /api/collections {platform:"stackoverflow", parameters:{tags, created_since
 ## 5. Git and repositories
 
 The **repository** is the central concept for git-based data. Commit history is
-mined **locally** from a bare mirror; pydriller was dropped. Forges attached to
+mined **locally** from a bare mirror. Forges attached to
 the repository then **enrich** it with platform data.
 
 ### 5.1 Data model
@@ -1028,7 +1028,7 @@ frontend:
 
 ```sh
 cp .env.example .env
-(cd backend-go && go run ./cmd/raisectl keygen)   # paste into ENCRYPTION_KEYS
+(cd backend && go run ./cmd/raisectl keygen)   # paste into ENCRYPTION_KEYS
 docker compose up --build             # db, migrate, api (:8000), worker, frontend (:5173)
 # the api creates the first admin from ADMIN_USERNAME/ADMIN_PASSWORD in .env
 ```
@@ -1085,7 +1085,7 @@ collection and one 1,118-commit spf13/cobra collection):
 - Dashboards (§9.1) for git and GitHub, with a shared card and time-series
   format for every platform.
 - Previews and exports (§9.2) of every git and GitHub table, with keyset
-  pagination; they replaced the per-repository listing endpoints. Verified against
+  pagination. Verified against
   spf13/cobra: the preview counts matched SQL counts (114 merges, 83 commits
   since 2024), and CSV, JSON and JSON Lines exports returned every row (1,118
   commits, 1,920 commit files). The GitHub datasets were exercised with every
@@ -1149,7 +1149,7 @@ collection and one 1,118-commit spf13/cobra collection):
 - Dashboard windows starting mid-interval (§9.1): activity leaves out data
   before `since` while the totals start with it
   (`TestActivityWindowStartsMidInterval`, and end to end against SQL counts).
-- Frontend (frontend/ARCHITECTURE.md §9): the GitHub, Jira and Stack
+- Frontend (frontend/ARCHITECTURE.md): the GitHub, Jira and Stack
   Overflow screens, login, user management, credential management, password change and the
   collections (Jobs) screen use this API, served from one origin (Vite's dev
   proxy, or nginx).
@@ -1167,8 +1167,6 @@ TODO, in rough priority order:
   to incremental runs, at a request per 100 stored posts.
 - GitLab enrichment, plus scoping credentials by host for self-managed
   instances.
-- Frontend: an API-key screen and detail views are not planned
-  (frontend/ARCHITECTURE.md §9).
 
 ---
 
@@ -1176,13 +1174,13 @@ TODO, in rough priority order:
 
 | Decision | Why |
 |---|---|
-| River on Postgres instead of Celery + Redis | transactional enqueue, one datastore, snooze and unique jobs built in |
+| River on Postgres as the job queue | transactional enqueue, one datastore (no separate broker), snooze and unique jobs built in |
 | Small idempotent jobs | parallelism across workers and tokens; cheap retries; safe re-runs |
 | Platforms as vertical slices behind capability interfaces | adding a platform doesn't touch shared code |
 | Git as the base platform; forges implement `git.Enricher` | the repository is the central concept; the import direction expresses that |
 | GitHub through GraphQL, not REST | one query per batch of items with all nested data instead of one request per resource per item; listing IDs then fetching batches in parallel keeps the parallelism despite cursor pagination |
 | One `<package>_test.go` per package, fixtures in `testdata/` | tests are in a predictable place, and staying in the package keeps unexported code testable (a `tests/` folder would be a separate package) |
-| Drop pydriller; git CLI + custom parser | performance on large histories; no Python dependency |
+| git CLI + custom parser for commit mining | performance on large histories; no extra runtime dependency |
 | Commits keyed by SHA and shared across repositories | forks are common in mining datasets and are stored once |
 | huma for HTTP | OpenAPI generated from Go types; operation metadata drives authorization |
 | Previews and exports from column definitions, outside sqlc | every table gets filters, search, sorting and CSV/JSON export without per-table handlers; the API stays consistent across platforms, and filters can't be expressed as static sqlc queries |

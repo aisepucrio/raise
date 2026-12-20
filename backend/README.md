@@ -49,7 +49,7 @@ frontend. From the root:
 
 ```sh
 cp .env.example .env
-(cd backend-go && make keygen)  # prints e.g. 1:R9B24XWw…; paste it into ENCRYPTION_KEYS in .env
+(cd backend && make keygen)  # prints e.g. 1:R9B24XWw…; paste it into ENCRYPTION_KEYS in .env
                                 # also set ADMIN_PASSWORD (12+ characters) in .env
 docker compose up --build -d    # db, migrations, api on :8000, worker, frontend on :5173
 ```
@@ -79,7 +79,7 @@ rebuild from the repository root with `docker compose up --build -d`. Logs:
 
 ```sh
 cp .env.example .env            # at the repository root; set ENCRYPTION_KEYS (make keygen)
-cd backend-go
+cd backend
 make db                         # Postgres 18 on localhost:5433, from the root docker-compose.yaml
 
 set -a; source ../.env; set +a  # export .env into the shell; the binaries don't read .env themselves
@@ -91,7 +91,7 @@ make api                        # terminal 1: http://localhost:8000
 make worker                     # terminal 2 (run `set -a; source ../.env; set +a` there too)
 ```
 
-With the `.env.example` defaults, mirrors are written to `backend-go/data/mirrors`,
+With the `.env.example` defaults, mirrors are written to `backend/data/mirrors`,
 which git ignores.
 
 ### Common tasks
@@ -144,7 +144,7 @@ changes below.
 ### 1. Build the image
 
 ```sh
-docker build -t raise-backend:<version> backend-go/
+docker build -t raise-backend:<version> backend/
 ```
 
 `.dockerignore` is an allowlist: only `go.mod`, `go.sum`, `cmd/` and
