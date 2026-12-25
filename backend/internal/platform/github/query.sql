@@ -110,16 +110,25 @@ ON CONFLICT (repository_id, number) DO UPDATE SET
 WHERE github_pull_requests.github_updated_at <= EXCLUDED.github_updated_at;
 
 -- name: UpsertPullRequestCommit :batchexec
--- A force push can change the commit at a position.
+-- A force push can change the commit at a position. Skipped when a newer
+-- snapshot of the pull request than the one listing these commits is stored.
 INSERT INTO github_pull_request_commits (repository_id, pull_request_number, position, sha)
-VALUES ($1, $2, $3, $4)
+SELECT pr.repository_id, pr.number, sqlc.arg(position)::integer, sqlc.arg(sha)::text
+FROM github_pull_requests pr
+WHERE pr.repository_id = sqlc.arg(repository_id) AND pr.number = sqlc.arg(pull_request_number)
+  AND pr.github_updated_at <= sqlc.arg(pull_request_updated_at)
 ON CONFLICT (repository_id, pull_request_number, position) DO UPDATE SET sha = EXCLUDED.sha
 WHERE github_pull_request_commits.sha <> EXCLUDED.sha;
 
 -- name: TrimPullRequestCommits :batchexec
--- Drops positions beyond the pull request's current commit count (after a force push).
-DELETE FROM github_pull_request_commits
-WHERE repository_id = $1 AND pull_request_number = $2 AND position >= sqlc.arg(commit_count)::integer;
+-- Drops positions beyond the pull request's current commit count (after a force
+-- push), with the same guard as UpsertPullRequestCommit.
+DELETE FROM github_pull_request_commits c
+USING github_pull_requests pr
+WHERE c.repository_id = sqlc.arg(repository_id) AND c.pull_request_number = sqlc.arg(pull_request_number)
+  AND c.position >= sqlc.arg(commit_count)::integer
+  AND pr.repository_id = c.repository_id AND pr.number = c.pull_request_number
+  AND pr.github_updated_at <= sqlc.arg(pull_request_updated_at);
 
 -- name: UpsertPullRequestReview :batchexec
 INSERT INTO github_pull_request_reviews (

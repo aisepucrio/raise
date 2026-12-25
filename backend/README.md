@@ -98,7 +98,7 @@ which git ignores.
 
 | Command | What it does |
 |---|---|
-| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`. Set `TEST_DATABASE_URL` to a separate migrated PostgreSQL database without workers to also test concurrent collection and deletion, and Stack Overflow's out-of-order snapshots. The GitHub tests use `httptest`. |
+| `make test` | Unit tests: one `<package>_test.go` per package, fixtures in `testdata/` (architecture.md §2.1). The git tests need `git`. Set `TEST_DATABASE_URL` to a separate migrated PostgreSQL database without workers to also test concurrent collection and deletion, the forge scope of git's data, and out-of-order snapshots of GitHub, GitLab and Stack Overflow data. The GitHub tests use `httptest`. |
 | `make lint` | golangci-lint, including the **depguard import rules** from architecture.md §3 |
 | `make generate` | Regenerate sqlc code after editing a `query.sql` file or a migration |
 | `make build` | Build `api`, `worker` and `raisectl` into `./bin/` |
@@ -344,6 +344,11 @@ never sent elsewhere); its `base_url` is only the site it is tested on.
 Accounts can see different projects, so each project of a collection is
 mined with one credential: the first, by ID, that can read it.
 
+A GitLab credential is an access token with the `read_api` and
+`read_repository` scopes. It works on one instance, its `base_url`
+(gitlab.com by default), which must be one of `GITLAB_HOSTS`: a token is only
+ever sent to its own instance, so each self-managed instance needs one.
+
 ### Mining repositories
 
 ```sh
@@ -403,13 +408,25 @@ curl -b cookies -H 'Content-Type: application/json' -d '{
     stored. Accounts in data mined before are fetched or refreshed too, so
     `users` on its own refreshes a repository's profiles.
 
-  Two kinds of date filter apply to issues, pull requests and releases:
+  GitLab resources (`"enrich": {"gitlab": {"resources": [...]}}`):
+
+  - `metadata`: project metadata (stars, forks, languages, topics, …).
+  - `issues`: issues, with their notes: comments and system notes (GitLab's
+    log of state, label and assignee changes).
+  - `merge_requests`: merge requests, with their commits and notes, diff
+    comments included.
+  - `users`: profiles, as for GitHub.
+
+  A forge can only enrich repositories it hosts, so one collection can't
+  enrich GitHub and GitLab repositories: start one for each.
+
+  Two kinds of date filter apply to issues, pull and merge requests and
+  releases:
 
   - **`created_since`** (inclusive) and **`created_until`** (exclusive) mine
-    only the items created in that window, for a dataset of a period. GitHub
-    lists them in creation order, so mining stops at `created_until` instead
-    of listing the rest.
-  - **`since`** re-mines only issues and pull requests *updated* since then,
+    only the items created in that window, for a dataset of a period, without
+    listing the rest.
+  - **`since`** re-mines only issues and pull or merge requests *updated* since then,
     to refresh a repository cheaply. It doesn't apply to releases, since GitHub
     can't filter them by update time. There is no "updated until": stored
     items are always their latest state.
@@ -526,8 +543,8 @@ curl -b cookies -X DELETE http://localhost:8000/api/repositories/1              
   their files, diffs, branches and tags) and `diffs`. GitHub has `metadata`,
   `issues`, `pull_requests`, `commits` (logins, signatures, PR links) and
   `releases`, each with the data nested in it (comments, events, reviews,
-  assets). GitHub user profiles aren't tied to one repository and aren't
-  listed.
+  assets). GitLab has `metadata`, `issues` and `merge_requests`. User
+  profiles aren't tied to one repository and aren't listed.
 - **Removing git's `commits`** also removes every forge's `commits` part,
   which describes them.
 - **Forks share commits.** `shared_count` counts items that other
@@ -616,11 +633,15 @@ with its nested data:
 | `GET /api/github/repositories/{id}/commits/{sha}` | GitHub's view of a commit: logins, signature and the pull requests that introduced it |
 | `GET /api/github/repositories/{id}/releases/{github_id}` | One release with its notes (`body`) and assets |
 | `GET /api/github/users/{login}` | One account's profile. Case-insensitive; bot logins end in `[bot]` (URL-encoded as `%5Bbot%5D`) |
+| `GET /api/gitlab/repositories/{id}` | GitLab project metadata |
+| `GET /api/gitlab/repositories/{id}/issues/{number}` | One issue with its comments and system notes |
+| `GET /api/gitlab/repositories/{id}/merge-requests/{number}` | One merge request with its commits, comments and system notes |
+| `GET /api/gitlab/users/{username}?host=` | One account's profile on an instance (gitlab.com by default). Case-insensitive |
 
 ### Dashboards
 
 Every platform with a dashboard (`has_dashboard` in `GET /api/platforms`;
-today `git`, `github`, `jira` and `stackoverflow`) serves it in the same format:
+today `git`, `github`, `gitlab`, `jira` and `stackoverflow`) serves it in the same format:
 
 ```sh
 curl -b cookies 'http://localhost:8000/api/github/dashboard?entity=1&since=2024-01-01T00:00:00Z'
@@ -641,7 +662,8 @@ curl -b cookies 'http://localhost:8000/api/github/dashboard/date-range?entity=1'
 # {"platform": "github", "entity": {…}, "first_at": "2013-09-03T17:40:26Z", "last_at": "2026-07-10T21:43:07Z"}
 ```
 
-- `entity` scopes the dashboard (a repository ID for git and GitHub, a
+- `entity` scopes the dashboard (a repository ID for git, GitHub and GitLab;
+  for git also `github` or `gitlab`, to cover the repositories it hosts; a
   project as `<site_id>:<jira_id>` for Jira, a tag name for Stack Overflow).
   Without
   it, the dashboard covers all of the platform's data and `entities` lists
@@ -675,6 +697,7 @@ page at a time and exported in full, with the same filters:
 |---|---|
 | `git` | `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs` |
 | `github` | `repositories`, `issues`, `pull-requests`, `issue-comments`, `issue-events`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `commits`, `releases`, `release-assets`, `users` |
+| `gitlab` | `projects`, `issues`, `merge-requests`, `merge-request-commits`, `comments`, `system-notes`, `users` |
 | `jira` | `sites`, `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users` |
 | `stackoverflow` | `questions`, `answers`, `comments`, `tags`, `users` (filter answers and comments by their question's tags with `tag_names`) |
 
@@ -727,7 +750,7 @@ Parameters:
 
 Rows are flat: one row per table row, without `raw_payload`. Commits and
 their files appear once per repository that contains them, each with its
-`repository_id`. `pull-requests` includes the conversation side of each pull
+`repository_id` and `host` (`host=gitlab.com` keeps one forge's). `pull-requests` includes the conversation side of each pull
 request (title, body, labels, …) from `github_issues`. In CSV, arrays and JSON
 values are written as JSON text and timestamps in UTC. Exports aren't paged
 and stream for as long as the client reads; use filters to narrow them.
@@ -752,6 +775,9 @@ more than once.
   with comments, timeline events, PR commits, reviews and review comments, and
   commit enrichment (logins, signatures, introducing pull requests),
   releases with their assets, and the profiles of the accounts involved.
+- **GitLab** (GraphQL API; gitlab.com and self-managed): project metadata,
+  issues and merge requests with comments, diff comments, system notes and
+  MR commits, and the profiles of the accounts involved.
 - **Jira** (Cloud REST API): issues of projects with comments, changelogs,
   worklogs, links, sprints and, on request, development-panel commits;
   removing a site, a project or part of a project's data. Tested against a
@@ -759,16 +785,13 @@ more than once.
 - **Stack Overflow** (Stack Exchange API): questions of tags with their
   answers and comments, and the profiles of the users involved; removing a
   tag or part of a tag's data. Tested against a simulated API so far.
-- **Dashboards:** cards and time-series graphs for git, GitHub, Jira and
-  Stack Overflow, in a
-  format shared by all platforms.
-- **Previews and exports:** every git, GitHub, Jira and Stack Overflow table, with filters,
+- **Dashboards:** cards and time-series graphs for every platform, in a
+  shared format.
+- **Previews and exports:** every platform's tables, with filters,
   search and sorting, as JSON pages or CSV, JSON and JSON Lines downloads.
 - **All platforms:** credential testing.
 
-GitLab mining is still to be built; requesting GitLab enrichment returns
-`501 Not Implemented`. The roadmap is in architecture.md
-§12.
+The roadmap is in architecture.md §12.
 
 ---
 
@@ -791,7 +814,8 @@ GitLab mining is still to be built; requesting GitLab enrichment returns
 | `GITHUB_GRAPHQL_URL` | derived from `GITHUB_API_URL` | api, worker | GitHub GraphQL endpoint, used for mining (`https://api.github.com/graphql`; GitHub Enterprise: `https://host/api/graphql`) |
 | `GITHUB_HOSTS` | `github.com` | api, worker | Hosts treated as GitHub when registering repositories |
 | `GITHUB_CONCURRENCY` | `20` | worker | Parallel GitHub jobs per worker process. GitHub limits GraphQL CPU time per account (architecture.md §5.3), so with a single token, values above about 10 mostly cause snoozes. |
-| `GITLAB_HOSTS` | `gitlab.com` | api, worker | Hosts treated as GitLab when registering repositories |
+| `GITLAB_HOSTS` | `gitlab.com` | api, worker | Hosts treated as GitLab when registering repositories, and the only ones pooled GitLab tokens are sent to |
+| `GITLAB_CONCURRENCY` | `10` | worker | Parallel GitLab jobs per worker process |
 | `JIRA_HOSTS` | `*.atlassian.net` | api, worker | Hosts Jira collections may target and pooled Jira tokens are sent to: comma-separated exact hosts or `*.suffix` patterns |
 | `JIRA_CONCURRENCY` | `10` | worker | Parallel Jira jobs per worker process. Jira limits each site's API-token traffic to bursts of requests per second per endpoint; rate-limited jobs snooze |
 | `STACKOVERFLOW_API_URL` | `https://api.stackexchange.com/2.3` | api, worker | Stack Exchange API base URL (pooled keys are sent here) |

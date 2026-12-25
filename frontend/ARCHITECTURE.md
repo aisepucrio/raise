@@ -45,13 +45,13 @@ in Vite, TypeScript, and Vitest.
 | `src/sidebar/` | Navigation in two groups: **Platform** (the source selector and the screens it scopes: Overview, Collect, Preview and the entities page, named by the source: Repositories, Projects, Tags; each is a generic shell over the source's modules in `registry.ts`) and **System** (Jobs, Credentials, Users, which don't depend on the source). Also query-string normalisation, current user, password and logout. Preview lists a source's main sections and folds the rest (`foldedSectionPreviewIdsBySource`) under a "Show N more" toggle, which stays open while a folded section is the current page. On wide screens the navigation scrolls on its own and the account footer stays pinned; on narrow screens the whole sidebar scrolls within the top 45% of the viewport. |
 | `src/sources/index.ts` | Source IDs, source and backend platform labels (`platformLabel`), preview sections, defaults, and related types/options. |
 | `src/sources/registry.ts` | Map source and preview-section IDs to React components, and backend platforms to the describers of their collections (`collectionDescribers`, for Jobs). |
-| `src/sources/github/` | GitHub's overview, collect, preview and repositories UI. |
+| `src/sources/forge/` | The overview, collect, preview and repositories UI of both forges, GitHub and GitLab. What differs between them (resources, dates, cards, path format) is declared in `forges.ts`; the screens take a `ForgeId`. |
 | `src/sources/jira/` | Jira's overview, collect, preview and projects UI. |
 | `src/sources/stackoverflow/` | Stack Overflow's overview, collect, preview and tags UI. |
-| `src/sources/shared/` | Shared screen helpers: selectors, dashboard adapters, collection feedback and describers (`CollectShared.ts`), the collect forms' role and missing-credential notices (`CollectNotices.tsx`), GitHub, Jira and Stack Overflow URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
+| `src/sources/shared/` | Shared screen helpers: selectors, dashboard adapters, collection feedback and describers (`CollectShared.ts`), the collect forms' role and missing-credential notices (`CollectNotices.tsx`), Jira and Stack Overflow URL parsing, table state, `DatasetPreview` (every preview section) and `DataManagement` (the entities pages' parts table and typed-confirmation delete dialog). |
 | `src/data/api/` | Axios transport (`apiClient.ts`) and the central endpoint catalogue (`endpoints.ts`). |
 | `src/data/query/` | Query client, cache keys, invalidation, and error-message extraction. |
-| `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira,stackoverflow}/` | API modules: types, services, and query/mutation hooks. They are keyed by backend platform (`git`, `github`, `jira`, `stackoverflow`), not frontend source. `repositories`, `jira` and `stackoverflow` hold the data-management endpoints. |
+| `src/data/modules/{auth,collections,credentials,dashboard,datasets,repositories,jira,stackoverflow}/` | API modules: types, services, and query/mutation hooks. They are keyed by backend platform (`git`, `github`, `gitlab`, `jira`, `stackoverflow`), not frontend source. `repositories`, `jira` and `stackoverflow` hold the data-management endpoints. |
 | `src/data/modules/shared.ts` | Shared types (API dashboards, huma errors) and date helpers. |
 | `src/data/index.ts` | Public data-layer entry point for UI imports (`@/data`). |
 | `src/components/` | Reusable primitives and composed overview/collect/preview components, usually with stories and barrel exports. |
@@ -87,18 +87,19 @@ fall back to `index.html` for client routes.
 | `/preview` | `PreviewPage` selects `sourceSectionPreviewUiModules[source][section]`. |
 | `/jobs` | `JobsPage`, independent of selected source. |
 | `/credentials` | `CredentialsPage` inside `RequireRole role="researcher"` (the API lists credentials to researchers); add, test and delete controls render for admins only. |
-| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub: `GithubRepositories`, the selected repository in the URL as `?repository=<id>`; Jira: `JiraProjects`, as `?project=<site_id>:<jira_id>`; Stack Overflow: `StackOverflowTags`, as `?tag=<name>`). The sidebar lists it in the Platform group, to admins only. |
+| `/entities` | `EntitiesPage` inside `RequireRole role="admin"`: titled by `sourceEntityLabels[source]` (Repositories, Projects, Tags) and selects `sourceUiModules[source].entities` (GitHub and GitLab: `ForgeRepositories`, the selected repository in the URL as `?repository=<id>`; Jira: `JiraProjects`, as `?project=<site_id>:<jira_id>`; Stack Overflow: `StackOverflowTags`, as `?tag=<name>`). The sidebar lists it in the Platform group, to admins only. |
 | `/users` | `UsersPage` inside `RequireRole role="admin"`; the sidebar shows it to admins only. |
 | `/password` | `ChangePasswordPage`, for every role; opened from the lock button beside **Log out**. |
 
 | Source | Preview sections (default) |
 |---|---|
 | `github` | Git: `repositories`, `commits`, `commit-files`, `commit-diffs`, `refs`; GitHub: `github-repositories`, `issues`, `issue-comments`, `issue-events`, `pull-requests`, `pull-request-commits`, `pull-request-reviews`, `pull-request-review-comments`, `github-commits`, `releases`, `release-assets`, `users` (`issues`) |
+| `gitlab` | Git: the same as `github`; GitLab: `gitlab-projects`, `issues`, `merge-requests`, `merge-request-commits`, `comments`, `system-notes`, `users` (`issues`) |
 | `jira` | Every Jira dataset: `projects`, `issues`, `comments`, `changelog`, `worklogs`, `links`, `sprints`, `issue-sprints`, `issue-commits`, `users`, `sites`; `issue-sprints`, `issue-commits` and `sites` are folded (`issues`) |
 | `stackoverflow` | Every Stack Overflow dataset: `questions`, `answers`, `comments`, `tags`, `users` (`questions`) |
 
 `sectionPreviewGroupsBySource` gives each section a group heading ("Git",
-"GitHub"); the sidebar shows a heading before the first section of each
+"GitHub", "GitLab"); the sidebar shows a heading before the first section of each
 group.
 
 The URL owns the selected integration (`source`) and preview subsection
@@ -185,7 +186,7 @@ are the database column names (`github_created_at`, `first_mined_at`, ...).
 | Session | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | Login, `RequireAuth`, sidebar |
 | Own password | `POST /api/auth/password` `{current_password, new_password}` (204; a wrong current password is a 403). Ends the user's other sessions and revokes their API keys | Change password |
 | Users (admin) | `GET /api/users`, `POST /api/users` `{username, password, role}`, `PATCH /api/users/{id}` `{username?, role?, is_disabled?, password?}` (409 for a taken username; a new password ends the user's sessions and revokes their API keys), `DELETE /api/users/{id}` (204); 422 for the admin's own role, status, password or account | Users |
-| Platforms | `GET /api/platforms` | Credentials (credential kinds and their fields) |
+| Platforms | `GET /api/platforms` | Credentials (credential kinds and their fields); `hosts` of each forge, to tell a repository's forge from its URL (`useForgeHosts`; github.com and gitlab.com until it loads) |
 | Credentials | `GET /api/credentials` (researcher), `POST /api/credentials` `{platform, kind, label, fields}`, `POST /api/credentials/{id}/test`, `DELETE /api/credentials/{id}` (admin) | Credentials |
 | Dashboard | `GET /api/{platform}/dashboard?entity=&since=&until=` | Overview cards; repository selector options (`entities`) |
 | Graph | `GET /api/{platform}/dashboard/graph?…&interval=` | Overview chart |
@@ -205,13 +206,15 @@ are the database column names (`github_created_at`, `first_mined_at`, ...).
 
 ### Overview
 
-The GitHub overview combines two dashboards scoped to the same repository ID:
-`github` (issues, pull requests, contributors, stars, forks, ...) and `git`
-(commits). Cards are picked by `key` and shown with the API's `label` (with
+A forge's overview (`ForgeOverview`) combines two dashboards scoped to the same
+repository ID: its own (`github` or `gitlab`: issues, pull or merge requests,
+stars, forks, ...) and `git` (commits). For all repositories, git's is scoped
+with `entity=github` or `entity=gitlab`, so commits of the other forge's
+repositories don't count. Cards are picked by `key` and shown with the API's `label` (with
 human-readable fallbacks while loading or on failure);
 `buildDashboardCardItems` distinguishes loading (`...`), failures (`Error`),
 unavailable values (`-`), and successful zeros (`0`). The chart combines
-git's `activity` commits series with github's `activity` graph:
+git's `activity` commits series with the forge's `activity` graph:
 `buildLineSeriesFromDashboardGraphs` aligns their `buckets` on their union,
 with zeros where a platform has no data. If one platform's request fails while
 the other succeeds, loaded cards and chart series remain visible alongside an
@@ -240,13 +243,14 @@ questions'.
 
 ### Preview and export
 
-Each GitHub section is one dataset, defined in
-[`GithubPreview/index.tsx`](src/sources/github/GithubPreview/index.tsx): the
-section ID is the dataset's name, except `github-repositories` (`github`
-`repositories`) and `github-commits` (`github` `commits`), whose names git's
-datasets already use. Every other section under "Git" is a `git` dataset and
-every one under "GitHub" a `github` dataset. Issues exclude pull requests;
-pull requests include their conversation side. Jira's and Stack Overflow's sections
+Each GitHub or GitLab section is one dataset, defined in
+[`forgePreview.tsx`](src/sources/forge/forgePreview.tsx): the section ID is the
+dataset's name, except `github-repositories` (`github` `repositories`) and
+`github-commits` (`github` `commits`), whose names git's datasets already use,
+and `gitlab-projects` (`gitlab` `projects`). The sections under "Git" are `git`
+datasets, narrowed to the forge's repositories (`DatasetPreview`'s `scope`:
+`host=` its hosts); the rest are the forge's own. GitHub's issues exclude pull
+requests; pull requests include their conversation side. Jira's and Stack Overflow's sections
 ([`JiraPreview.tsx`](src/sources/jira/JiraPreview.tsx),
 [`StackOverflowPreview.tsx`](src/sources/stackoverflow/StackOverflowPreview.tsx))
 are their datasets, by name. Each section is its own component, so switching sections starts
@@ -259,7 +263,8 @@ column, and the search input only when at least one column is `searchable`,
 so it never sends a parameter the dataset rejects (a 422). The date
 picker is bounded by the dashboard's date range only on sections whose time
 column that range describes (`dateBounds`: git's commits, files and diffs;
-GitHub's issues, pull requests and releases; Jira's issues; Stack Overflow's
+GitHub's issues, pull requests and releases; GitLab's issues and merge
+requests; Jira's issues; Stack Overflow's
 questions); elsewhere, such
 as comments created after the last issue, bounds would hide valid dates, so
 the picker is unrestricted. The
@@ -300,9 +305,9 @@ still exported (`PreviewExportModal`'s optional `rowCount` and
 
 ### Collect
 
-GitHub data is an enrichment of a git repository, so the GitHub collect form
-starts a `git` collection, built by `buildGithubCollectionParameters`
-(`githubCollectParameters.ts`, unit-tested):
+GitHub and GitLab share one collect form, `ForgeCollect`. Forge data is an
+enrichment of a git repository, so it starts a `git` collection, built by
+`buildForgeCollectionParameters` (`forgeCollectParameters.ts`, unit-tested):
 
 ```json
 {"platform": "git", "parameters": {
@@ -314,26 +319,40 @@ starts a `git` collection, built by `buildGithubCollectionParameters`
                         "since": "2025-06-01T00:00:00Z"}}}}
 ```
 
-- **What to collect** is grouped by source. "From the git
+- **The repository's URL picks the forge.** The form shows the repositories and
+  options of the URL's `source` only. A repository is added by URL
+  (`parseRepositoryInput`, unit-tested: any page, clone URL or self-managed
+  host of either forge) or as a bare path of the current forge. Adding one of
+  the other forge says so in the dialog, then sets `source` to it, so the
+  sidebar, repositories and options switch together, and GitHub's options are
+  never offered for a GitLab repository.
+- **Each forge keeps its own list and options** while switching: the registry
+  gives both sources the same component, so its state survives. The API
+  rejects a collection that enriches repositories of two forges, so each is
+  started on its own; after one starts, the form moves on to the other's
+  waiting repositories, or to Jobs when there are none.
+- **What to collect** is grouped by where it comes from. "From the git
   repository: Commits" sets `commits: true` (a local clone; no token).
   "File diffs" sets `diffs: true` and `commits: true`, since the API mines
   diffs with the commits; Jobs shows it as "commits with diffs".
   "From GitHub" lists `metadata`, `issues`, `pull_requests`, `commits`
-  (authors and PR links), `releases` and `users`. Every option is optional;
-  commits and repository details are selected by default. `enrich.github` is
-  sent only when a GitHub option is selected, so a commits-only collection
-  needs no GitHub token.
-- **Dates** appear only when issues, pull requests or releases are selected:
+  (authors and PR links), `releases` and `users`; "From GitLab" lists
+  `metadata`, `issues`, `merge_requests` and `users`. Every option is optional;
+  commits and repository details are selected by default. `enrich` is
+  sent only when a forge option is selected, so a commits-only collection
+  needs no token.
+- **Dates** appear only when issues, pull or merge requests or releases are selected:
   "Created from/until" map to `created_since`/`created_until` (inclusive days
   converted to the API's window), and "Only refresh items updated since"
-  (shown with issues or pull requests) maps to `since`. Dates that don't apply
+  (shown with issues, pull or merge requests) maps to `since`. Dates that don't apply
   to the selection are dropped.
-- **Token warning:** with a GitHub option selected and no `active` GitHub
-  credential (`GET /api/credentials`), the form warns that GitHub items would
-  fail, with a link to Credentials for admins.
-- **Repositories** are typed as `owner/repo` or a URL, or picked from the
-  github.com repositories Raise already knows (git's `repositories` dataset); all
-  are sent as URLs, which the API matches to existing repositories.
+- **Token warning:** with a forge option selected and no `active` credential
+  of the forge (`GET /api/credentials`), the form warns that its items would
+  fail, with a link to Credentials for admins. A GitLab token only covers its
+  own instance (`base_url`), so the warning names the hosts without one.
+- **Known repositories** of the forge (git's `repositories` dataset) can be
+  picked in the dialog; all are sent as URLs, which the API matches to existing
+  repositories.
 - A summary sentence says what the button will do; Collect stays disabled
   until there is a repository and an option. Starting needs the researcher
   role; viewers see a notice and a disabled button.
@@ -390,7 +409,7 @@ Stack Overflow's collect form (`StackOverflowCollect`) starts a
 Rows are collections, newest first (the list returns a bare array; the page
 loads up to 1,000 and paginates in memory). The page knows no platform: each
 source registers a `CollectionDescriber` per backend platform it starts
-collections on (`sourceUiModules[…].collections`; GitHub's describes `git`
+collections on (`sourceUiModules[…].collections`; the forges' describes `git`
 collections, naming `repository_ids` from git's `repositories` dataset), and
 a collection of a platform no source describes shows its raw parameters.
 Each row shows what the collection covers (repositories, a Jira site's
@@ -413,7 +432,7 @@ snoozes aren't failures and don't appear.
 says to ask an admin.
 
 **Overview:** builds selector options from the unscoped dashboard's
-`entities` (`github`, `jira` for projects, `stackoverflow` for tags) and
+`entities` (`github` or `gitlab`, `jira` for projects, `stackoverflow` for tags) and
 requests cards, graphs and date bounds for each platform the source reads,
 separately. `OverviewShared.ts` holds the API adapters and the interval rule. Shared
 `components/overview/` components render the layout.
@@ -446,13 +465,13 @@ password is wrong" (it is not a session error, so the user stays on the
 page). The API renews the session token, so the user stays logged in here;
 their other sessions end and their API keys are revoked.
 
-**Repositories** (`/entities?source=github`): admin only. The list is git's `repositories` dataset
-(every page), filtered in the browser; failed loads show an inline error with
+**Repositories** (`/entities?source=github` or `gitlab`): admin only. The list is git's `repositories` dataset
+(every page), narrowed to the forge's hosts (GitHub's also lists repositories
+on hosts of no forge) and filtered in the browser; failed loads show an inline error with
 Retry (keeping the last loaded list on background refresh failure) instead of
 an empty state. Selecting one loads
 `GET /api/repositories/{id}/data`: each part of what was collected (git's
-commits and file diffs, then GitHub's details, issues, pull requests, commit
-authors and PR links, releases) with its item count, how many items other
+commits and file diffs, then the forge's parts, such as details and issues) with its item count, how many items other
 repositories (forks) also contain, and when it was last collected. Destructive
 actions (part removal and repository deletion, rechecked inside the modal) stay
 disabled while detail data is refreshing or failed to load. Each part
@@ -508,7 +527,9 @@ When adding a source or section within this structure:
 2. Use the generic API modules (`dashboard`, `datasets`, `collections`) with
    the platform's ID; add a module under `src/data/modules/` only for
    platform-specific endpoints, and expose hooks through `src/data/index.ts`.
-3. Implement overview, collect, preview and entities UI, and a
+3. For another forge, declare it in `src/sources/forge/forges.ts`,
+   `forgePreview.tsx` and `parseRepositoryInput.ts`. Otherwise,
+   implement overview, collect, preview and entities UI, and a
    `CollectionDescriber` for each platform it starts collections on, under
    `src/sources/<source>/`; register them in `registry.ts`. Add the
    platform's label to `platformLabels`, and key any platform-specific
@@ -537,7 +558,7 @@ When adding a source or section within this structure:
 - `DatasetPreview.tsx` syncs cursor pagination and sort state in effects,
   with explicit `react-hooks/set-state-in-effect` exceptions.
 - Vitest uses a Node environment. It covers the collection URL parsers, the
-  GitHub, Jira and Stack Overflow collection-parameter builders, the API contract helpers
+  forge, Jira and Stack Overflow collection-parameter builders, the API contract helpers
   (`shared.test.ts`, `OverviewShared.test.ts`) and the preview-export and
   destructive-action guards (`PreviewShared.test.ts`,
   `DataManagement.test.ts`); there are no rendered-page or browser end-to-end

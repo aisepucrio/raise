@@ -2,11 +2,8 @@ import type { ComponentType } from "react";
 import type { PlatformId } from "@/data";
 import type { SectionPreviewIdBySource, SourceId } from "./index";
 import type { CollectionDescriber } from "./shared/CollectShared";
-import GithubCollect from "./github/GithubCollect";
-import GithubOverview from "./github/GithubOverview";
-import GithubRepositories from "./github/GithubRepositories";
-import { gitCollectionDescriber } from "./github/githubCollections";
-import { githubPreviewModules } from "./github/GithubPreview/index";
+import { forgePreviewModules } from "./forge/forgePreview";
+import { forgeUiModules } from "./forge/forgeUiModules";
 import JiraCollect from "./jira/JiraCollect";
 import JiraOverview from "./jira/JiraOverview";
 import JiraProjects from "./jira/JiraProjects";
@@ -21,9 +18,9 @@ import { stackoverflowPreviewModules } from "./stackoverflow/StackOverflowPrevie
 // maps each sourceId for modules of UI of overview, Collect and the entities
 // page (what the source mines from: repositories, projects, tags; titled by
 // sourceEntityLabels). `collections` describes, on the Jobs page,
-// the collections the source starts, by backend platform (GitHub starts `git`
-// collections).
-type SourceUiModuleSet = {
+// the collections the source starts, by backend platform (GitHub and GitLab
+// start `git` collections).
+export type SourceUiModuleSet = {
   collect: ComponentType;
   overview: ComponentType;
   entities: ComponentType;
@@ -31,12 +28,8 @@ type SourceUiModuleSet = {
 };
 
 export const sourceUiModules: Record<SourceId, SourceUiModuleSet> = {
-  github: {
-    collect: GithubCollect,
-    overview: GithubOverview,
-    entities: GithubRepositories,
-    collections: { git: gitCollectionDescriber },
-  },
+  github: forgeUiModules("github"),
+  gitlab: forgeUiModules("gitlab"),
   jira: {
     collect: JiraCollect,
     overview: JiraOverview,
@@ -65,7 +58,8 @@ type SourcePreviewUiModuleSet = {
 };
 
 export const sourceSectionPreviewUiModules: SourcePreviewUiModuleSet = {
-  github: githubPreviewModules,
+  github: forgePreviewModules("github"),
+  gitlab: forgePreviewModules("gitlab"),
   jira: jiraPreviewModules,
   stackoverflow: stackoverflowPreviewModules,
 };

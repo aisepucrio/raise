@@ -61,6 +61,13 @@ sql:
           homepage_url: HomepageURL
   - engine: postgresql
     schema: internal/db/migrations
+    queries: internal/platform/gitlab/query.sql
+    gen:
+      go:
+        <<: *go_defaults
+        out: internal/platform/gitlab/sqlc
+  - engine: postgresql
+    schema: internal/db/migrations
     queries: internal/platform/jira/query.sql
     gen:
       go:

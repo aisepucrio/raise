@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -554,4 +555,107 @@ func TestDeleteAndStartCollectionSerialize(t *testing.T) {
 	if err := await(startErr); !errors.Is(err, apperr.ErrNotFound) {
 		t.Fatalf("StartCollection err = %v, want ErrNotFound", err)
 	}
+}
+
+// ---- dashboard.go / datasets.go ----
+
+// hostForge is a forge that hosts every repository of one host.
+type hostForge struct {
+	Enricher
+	id   platform.ID
+	host string
+}
+
+func (f hostForge) ID() platform.ID { return f.id }
+func (f hostForge) MatchRemote(host, _ string) (RepoRef, bool) {
+	return RepoRef{}, host == f.host
+}
+
+// TestForgeScope verifies against PostgreSQL that the dashboard and the
+// datasets can be narrowed to the repositories of one forge. Set
+// TEST_DATABASE_URL to run it.
+func TestForgeScope(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	unique := fmt.Sprint(time.Now().UnixNano())
+	hosts := []string{"a" + unique + ".test", "b" + unique + ".test"}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(ctx, "DELETE FROM repositories WHERE host = ANY($1)", hosts); err != nil {
+			t.Error(err)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM commits WHERE author_email = $1", unique); err != nil {
+			t.Error(err)
+		}
+	})
+	p := New(platform.Deps{DB: pool}, Config{MirrorDir: t.TempDir()},
+		hostForge{id: "forge-a", host: hosts[0]}, hostForge{id: "forge-c", host: "c.test"})
+	// Two repositories, with one and two commits.
+	for i, host := range hosts {
+		repo, err := p.Register(ctx, "https://"+host+"/o/r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range i + 1 {
+			sha := fmt.Sprintf("%040s", fmt.Sprintf("%s%d%d", unique, i, j))
+			if _, err := pool.Exec(ctx, `INSERT INTO commits (sha, parent_shas, author_name, author_email, authored_at, committer_name, committer_email, committed_at, message, lines_added, lines_deleted, files_changed)
+				VALUES ($1, '{}', 'n', $2, now(), 'n', $2, now(), 'm', 0, 0, 0)`, sha, unique); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, "INSERT INTO repository_commits (repository_id, sha) VALUES ($1, $2)", repo.ID, sha); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	for forge, want := range map[string]int64{"forge-a": 1, "forge-c": 0} {
+		d, err := p.Dashboard(ctx, platform.DashboardFilter{Entity: forge})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Entity.ID != forge || int64(len(d.Entities)) != want {
+			t.Errorf("%s: entity %+v, entities %+v", forge, d.Entity, d.Entities)
+		}
+		for _, c := range d.Cards {
+			if (c.Key == "repositories" || c.Key == "commits") && c.Value != want {
+				t.Errorf("%s: %s = %v, want %d", forge, c.Key, c.Value, want)
+			}
+		}
+	}
+	if _, err := p.Dashboard(ctx, platform.DashboardFilter{Entity: "nope"}); !errors.Is(err, apperr.ErrInvalid) {
+		t.Errorf("unknown forge: err = %v, want ErrInvalid", err)
+	}
+
+	for _, d := range p.Datasets() {
+		var n int
+		q := "SELECT count(*) FROM " + d.From + " WHERE " + hostExpr(t, d) + " = $1"
+		if err := pool.QueryRow(ctx, q, hosts[1]).Scan(&n); err != nil {
+			t.Errorf("%s: %v", d.Name, err)
+		}
+		if want := map[string]int{"repositories": 1, "commits": 2}[d.Name]; n != want {
+			t.Errorf("%s of the host = %d rows, want %d", d.Name, n, want)
+		}
+	}
+}
+
+func hostExpr(t *testing.T, d platform.Dataset) string {
+	t.Helper()
+	for _, c := range d.Columns {
+		if c.Name == "host" {
+			return cmp.Or(c.Expr, c.Name)
+		}
+	}
+	t.Fatalf("dataset %s has no host column", d.Name)
+	return ""
 }

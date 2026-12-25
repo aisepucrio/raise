@@ -88,7 +88,7 @@ WHERE rc.repository_id = $1 AND rc.sha = $2;
 -- name: ListCommitFiles :many
 SELECT * FROM commit_files WHERE sha = $1 ORDER BY path;
 
--- Dashboard queries. A NULL repository_id means every repository. Commits are
+-- Dashboard queries. NULL repository_ids mean every repository. Commits are
 -- counted once even when several repositories (forks) share them, and the
 -- since/until window applies to authored_at.
 
@@ -100,7 +100,7 @@ ORDER BY host, path;
 -- name: DashboardRepositories :one
 SELECT count(*) AS repository_count, max(mirror_last_synced_at) AS mirror_last_synced_at
 FROM repositories
-WHERE sqlc.narg(repository_id)::bigint IS NULL OR id = sqlc.narg(repository_id);
+WHERE sqlc.narg(repository_ids)::bigint[] IS NULL OR id = ANY(sqlc.narg(repository_ids)::bigint[]);
 
 -- name: DashboardCommits :one
 SELECT count(*) AS commit_count,
@@ -113,7 +113,7 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND (sqlc.narg(repository_id)::bigint IS NULL OR rc.repository_id = sqlc.narg(repository_id))
+      AND (sqlc.narg(repository_ids)::bigint[] IS NULL OR rc.repository_id = ANY(sqlc.narg(repository_ids)::bigint[]))
 )
   AND (sqlc.narg(since)::timestamptz IS NULL OR c.authored_at >= sqlc.narg(since))
   AND (sqlc.narg(until)::timestamptz IS NULL OR c.authored_at < sqlc.narg(until));
@@ -124,14 +124,14 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND (sqlc.narg(repository_id)::bigint IS NULL OR rc.repository_id = sqlc.narg(repository_id))
+      AND (sqlc.narg(repository_ids)::bigint[] IS NULL OR rc.repository_id = ANY(sqlc.narg(repository_ids)::bigint[]))
 );
 
 -- name: DashboardRefs :one
 SELECT count(*) FILTER (WHERE name LIKE 'refs/heads/%') AS branch_count,
        count(*) FILTER (WHERE name LIKE 'refs/tags/%') AS tag_count
 FROM repository_refs
-WHERE sqlc.narg(repository_id)::bigint IS NULL OR repository_id = sqlc.narg(repository_id);
+WHERE sqlc.narg(repository_ids)::bigint[] IS NULL OR repository_id = ANY(sqlc.narg(repository_ids)::bigint[]);
 
 -- name: DashboardCommitActivity :many
 -- Commits per interval up to until. Everything before since
@@ -149,7 +149,7 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND (sqlc.narg(repository_id)::bigint IS NULL OR rc.repository_id = sqlc.narg(repository_id))
+      AND (sqlc.narg(repository_ids)::bigint[] IS NULL OR rc.repository_id = ANY(sqlc.narg(repository_ids)::bigint[]))
 )
   AND (sqlc.narg(until)::timestamptz IS NULL OR c.authored_at < sqlc.narg(until))
 GROUP BY 1

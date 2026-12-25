@@ -8,15 +8,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"raise/internal/jobkit"
 	"raise/internal/platform"
 	"raise/internal/platform/git"
+	"raise/internal/platform/github/sqlc"
 )
 
 // ---- client.go ----
@@ -435,9 +439,10 @@ func TestBatchMapsPullRequest(t *testing.T) {
 	}
 
 	// Continuations: comments and commits of the PR, comments of the thread.
+	updated := time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC)
 	want := map[string]FetchConnectionArgs{
 		ConnIssueComments:      {RepositoryID: 7, Connection: ConnIssueComments, NodeID: "PR_1", Cursor: "C1"},
-		ConnPullRequestCommits: {RepositoryID: 7, Connection: ConnPullRequestCommits, NodeID: "PR_1", Cursor: "K1", Offset: 2},
+		ConnPullRequestCommits: {RepositoryID: 7, Connection: ConnPullRequestCommits, NodeID: "PR_1", Cursor: "K1", Offset: 2, ParentUpdatedAt: updated},
 		ConnThreadComments:     {RepositoryID: 7, Connection: ConnThreadComments, NodeID: "PRRT_1", Cursor: "RC1"},
 	}
 	if len(b.jobs) != len(want) {
@@ -449,6 +454,79 @@ func TestBatchMapsPullRequest(t *testing.T) {
 			t.Errorf("unexpected job %+v", j.Args)
 		}
 	}
+}
+
+// A late older snapshot of a pull request must not replace the commits of the
+// newer one. Set TEST_DATABASE_URL to a migrated database to run it;
+// everything is rolled back.
+func TestStorePullRequestCommits(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	q := sqlc.New(tx)
+
+	var repoID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO repositories (url, host, path) VALUES ('https://github.test/o/r', 'github.test', 'o/r') RETURNING id`).Scan(&repoID); err != nil {
+		t.Fatal(err)
+	}
+	older := time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC) // the fixture's updatedAt
+	page := func(b *batch, updatedAt time.Time, offset int, shas ...string) {
+		var c conn[gqlPullRequestCommit]
+		for _, sha := range shas {
+			c.Nodes = append(c.Nodes, gqlPullRequestCommit{Commit: gqlCommitRef{Oid: sha}})
+		}
+		b.addCommits("PR_1", 42, updatedAt, offset, c)
+	}
+	// snapshot is the pull request with its first page of commits.
+	snapshot := func(updatedAt time.Time, total int32, shas ...string) *batch {
+		t.Helper()
+		var n node[gqlPullRequest]
+		if err := json.Unmarshal([]byte(pullRequestFixture), &n); err != nil {
+			t.Fatal(err)
+		}
+		n.V.UpdatedAt, n.V.Commits = updatedAt, conn[gqlPullRequestCommit]{TotalCount: total}
+		b := &batch{repoID: repoID}
+		b.addPullRequest(n)
+		page(b, updatedAt, 0, shas...)
+		return b
+	}
+	check := func(step string, b *batch, want string) {
+		t.Helper()
+		if err := b.write(ctx, q); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		var got string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(sha, ',' ORDER BY position), '') FROM github_pull_request_commits WHERE repository_id = $1`, repoID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: commits = %s, want %s", step, got, want)
+		}
+	}
+	further := func(updatedAt time.Time, offset int, shas ...string) *batch {
+		b := &batch{repoID: repoID}
+		page(b, updatedAt, offset, shas...)
+		return b
+	}
+	check("first page", snapshot(older, 3, "1111", "2222"), "1111,2222")
+	check("further page", further(older, 2, "3333"), "1111,2222,3333")
+	check("force push", snapshot(older.Add(time.Hour), 1, "4444"), "4444")
+	check("late older snapshot", snapshot(older, 2, "1111", "2222"), "4444")
+	check("late further page", further(older, 2, "3333"), "4444")
+	check("late older trim", snapshot(older, 0), "4444")
 }
 
 func TestBatchMapsIssue(t *testing.T) {

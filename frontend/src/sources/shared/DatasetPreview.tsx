@@ -55,11 +55,14 @@ export type DatasetPreviewProps = {
   platform: PlatformId;
   dataset: string;
   entityFilter: DatasetEntityFilter;
+  // Narrows "all entities", for a platform that several sources share (git):
+  // the dashboard entity that covers the source's part, and the column
+  // filters that select it.
+  scope?: { entity: string; columns: NonNullable<DatasetFilters["columns"]> };
   // Whether the platform dashboard's date range describes this dataset's
   // time column, so it can bound the date picker. Dashboards span only some
-  // tables (git: commits; GitHub: issues and releases; Jira: issues; Stack
-  // Overflow: questions);
-  // elsewhere, e.g. comments created after the last issue, the bounds would
+  // tables (git: commits; GitHub: issues and releases; GitLab: issues and
+  // merge requests; Jira: issues; Stack Overflow: questions); elsewhere, e.g. comments created after the last issue, the bounds would
   // hide valid dates, so the picker stays unrestricted.
   dateBoundsFromDashboard?: boolean;
   itemsLabel: string;
@@ -82,6 +85,7 @@ export function DatasetPreview({
   platform,
   dataset,
   entityFilter,
+  scope,
   dateBoundsFromDashboard = false,
   itemsLabel,
   emptyStateMessage,
@@ -129,7 +133,10 @@ export function DatasetPreview({
 
   // Entities (repositories, projects, tags) the platform's dashboard can be
   // scoped to.
-  const entityCatalogQuery = useDashboardQuery(platform);
+  const entityCatalogQuery = useDashboardQuery(
+    platform,
+    scope ? { entity: scope.entity } : undefined,
+  );
   const entityOptions = useMemo(
     () => buildSelectOptions(entityCatalogQuery.data?.entities),
     [entityCatalogQuery.data?.entities],
@@ -140,7 +147,7 @@ export function DatasetPreview({
   const boundByDashboard = hasDateFilter && dateBoundsFromDashboard;
   const dateRangeQuery = useDashboardDateRangeQuery(
     platform,
-    selectedSourceId || undefined,
+    selectedSourceId || scope?.entity,
     { enabled: boundByDashboard },
   );
   const dateBounds = useMemo(
@@ -157,6 +164,7 @@ export function DatasetPreview({
   // never send a request combining new filters with an obsolete cursor.
   const filterSignature = JSON.stringify([
     selectedSourceId,
+    scope ?? null,
     startDate,
     endDate,
     effectiveSearch,
@@ -200,7 +208,9 @@ export function DatasetPreview({
       ...(hasDateFilter && endDate ? { until: nextDay(endDate) } : {}),
       ...(hasEntityFilter && selectedSourceId
         ? { columns: entityFilter.toColumns(selectedSourceId) }
-        : {}),
+        : scope
+          ? { columns: scope.columns }
+          : {}),
     }),
     [
       effectiveSearch,
@@ -211,6 +221,7 @@ export function DatasetPreview({
       hasEntityFilter,
       entityFilter,
       selectedSourceId,
+      scope,
     ],
   );
 

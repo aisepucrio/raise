@@ -1,36 +1,23 @@
 import { SelectionButton } from "@/components/selection-button";
-import type { GithubCollectType } from "./githubCollectParameters";
+import { forges, type ForgeId } from "../forges";
+import type { ForgeCollectType } from "./forgeCollectParameters";
 
 type CollectOption = {
-  collectType: GithubCollectType;
+  id: ForgeCollectType;
   label: string;
 };
 
 // Mined from a local clone: needs no token.
 const REPOSITORY_OPTIONS: readonly CollectOption[] = [
-  { collectType: "git_commits", label: "Commits (history, branches, tags)" },
+  { id: "git_commits", label: "Commits (history, branches, tags)" },
   // Implies commits; the API mines diffs with them.
-  { collectType: "git_diffs", label: "File diffs (with the commits; large)" },
+  { id: "git_diffs", label: "File diffs (with the commits; large)" },
 ];
 
-// Fetched from the GitHub API: needs a GitHub token under Credentials.
-const GITHUB_OPTIONS: readonly CollectOption[] = [
-  {
-    collectType: "metadata",
-    label: "Repository details (stars, languages, …)",
-  },
-  { collectType: "issues", label: "Issues" },
-  { collectType: "pull_requests", label: "Pull requests" },
-  { collectType: "commits", label: "Commit authors and PR links" },
-  { collectType: "releases", label: "Releases" },
-  { collectType: "users", label: "User profiles" },
-];
-
-const ALL_OPTIONS = [...REPOSITORY_OPTIONS, ...GITHUB_OPTIONS];
-
-export type GithubCollectTypesSectionProps = {
-  selectedTypes: readonly GithubCollectType[];
-  onSelectedTypesChange: (types: GithubCollectType[]) => void;
+export type ForgeCollectTypesSectionProps = {
+  forge: ForgeId;
+  selectedTypes: readonly ForgeCollectType[];
+  onSelectedTypesChange: (types: ForgeCollectType[]) => void;
 };
 
 function OptionGroup({
@@ -41,8 +28,8 @@ function OptionGroup({
 }: {
   title: string;
   options: readonly CollectOption[];
-  selectedTypes: readonly GithubCollectType[];
-  onToggle: (type: GithubCollectType) => void;
+  selectedTypes: readonly ForgeCollectType[];
+  onToggle: (type: ForgeCollectType) => void;
 }) {
   return (
     <div className="space-y-2">
@@ -50,13 +37,13 @@ function OptionGroup({
         {title}
       </h4>
       <div className="grid gap-2 sm:grid-cols-2">
-        {options.map(({ collectType, label }) => (
+        {options.map(({ id, label }) => (
           <SelectionButton
-            key={collectType}
+            key={id}
             size="sm"
-            pressed={selectedTypes.includes(collectType)}
+            pressed={selectedTypes.includes(id)}
             text={label}
-            onPressedChange={() => onToggle(collectType)}
+            onPressedChange={() => onToggle(id)}
           />
         ))}
       </div>
@@ -65,16 +52,22 @@ function OptionGroup({
 }
 
 // What to mine, grouped by where it comes from. Every option is optional; at
-// least one must be picked. The page warns when GitHub options lack a token.
-export function GithubCollectTypesSection({
+// least one must be picked. Only the options of the repositories' own forge are
+// offered. The page warns when they lack a token.
+export function ForgeCollectTypesSection({
+  forge,
   selectedTypes,
   onSelectedTypesChange,
-}: GithubCollectTypesSectionProps) {
-  const allSelected = ALL_OPTIONS.every(({ collectType }) =>
-    selectedTypes.includes(collectType),
-  );
+}: ForgeCollectTypesSectionProps) {
+  // Fetched from the forge's API: needs its token under Credentials.
+  const { label: forgeLabel, resources } = forges[forge];
+  const allOptions: readonly CollectOption[] = [
+    ...REPOSITORY_OPTIONS,
+    ...resources,
+  ];
+  const allSelected = allOptions.every(({ id }) => selectedTypes.includes(id));
 
-  function handleToggle(type: GithubCollectType) {
+  function handleToggle(type: ForgeCollectType) {
     onSelectedTypesChange(
       selectedTypes.includes(type)
         ? selectedTypes.filter((current) => current !== type)
@@ -104,9 +97,7 @@ export function GithubCollectTypesSection({
             text={allSelected ? "Clear all" : "Select all"}
             onPressedChange={(nextPressed) =>
               onSelectedTypesChange(
-                nextPressed
-                  ? ALL_OPTIONS.map(({ collectType }) => collectType)
-                  : [],
+                nextPressed ? allOptions.map(({ id }) => id) : [],
               )
             }
           />
@@ -120,12 +111,18 @@ export function GithubCollectTypesSection({
           selectedTypes={selectedTypes}
           onToggle={handleToggle}
         />
-        <OptionGroup
-          title="From GitHub"
-          options={GITHUB_OPTIONS}
-          selectedTypes={selectedTypes}
-          onToggle={handleToggle}
-        />
+        {/* Keyed by forge, so switching fades the new options in. */}
+        <div
+          key={forge}
+          className="animate-in duration-300 fade-in motion-reduce:animate-none"
+        >
+          <OptionGroup
+            title={`From ${forgeLabel}`}
+            options={resources}
+            selectedTypes={selectedTypes}
+            onToggle={handleToggle}
+          />
+        </div>
       </div>
     </section>
   );

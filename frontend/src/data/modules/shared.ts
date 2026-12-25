@@ -51,8 +51,9 @@ export type ApiErrorBody = {
   errors?: { message?: string; location?: string; value?: unknown }[];
 };
 
-// Dashboard filters: `entity` is a repository ID for git and github; `since`
-// is inclusive and `until` exclusive (RFC 3339).
+// Dashboard filters: `entity` is a repository ID for git, github and gitlab
+// (git also takes a forge's ID, for the repositories it hosts); `since` is
+// inclusive and `until` exclusive (RFC 3339).
 export type DashboardFilter = {
   entity?: string;
   since?: string;

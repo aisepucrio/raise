@@ -2,7 +2,7 @@
 
 RAISE is a platform designed to collect and archive data from multiple external platforms:
 
-- Git repositories and GitHub
+- Git repositories, GitHub and GitLab
 - Jira
 - Stack Overflow
 
@@ -48,7 +48,7 @@ log in with in step 5. The API refuses to start with a username and no
 password. The other values in `.env.example` work as they are for local use;
 each one is described in the file.
 
-Platform tokens (GitHub, Jira, Stack Overflow) don't go in `.env`. You add them
+Platform tokens (GitHub, GitLab, Jira, Stack Overflow) don't go in `.env`. You add them
 in the web interface once it is running (step 5).
 
 ### 4. Build and Start the Containers
@@ -79,7 +79,7 @@ Log in to the web interface (step 6) with `ADMIN_USERNAME` and
 password** (the lock next to **Log out**). The `.env` values only matter while
 the database has no users, so editing them later changes nothing.
 
-Add a GitHub token (to mine Jira, an Atlassian account's email and API
+Add a GitHub or GitLab token (to mine Jira, an Atlassian account's email and API
 token; to mine Stack Overflow, a Stack Exchange API key) under **Credentials**, or through the API as described in
 [Adding platform credentials](backend/README.md#adding-platform-credentials-admin).
 

@@ -42,8 +42,26 @@ export type StartCollectionBody = {
 export type GithubResource =
   "metadata" | "issues" | "pull_requests" | "commits" | "releases" | "users";
 
-// Parameters of a `git` collection. GitHub data is an enrichment of the
-// repository, so GitHub collections are git collections with `enrich.github`.
+// The same for GitLab.
+export type GitlabResource = "metadata" | "issues" | "merge_requests" | "users";
+
+export type ForgeResource = GithubResource | GitlabResource;
+
+export type EnrichRequest = {
+  resources: ForgeResource[];
+  // Creation window of the resources that have one: issues, pull or merge
+  // requests, releases (RFC 3339, until exclusive).
+  created_since?: string;
+  created_until?: string;
+  // Re-mine only issues and pull or merge requests updated since then
+  // (RFC 3339).
+  since?: string;
+};
+
+// Parameters of a `git` collection. Forge data is an enrichment of the
+// repository, so GitHub and GitLab collections are git collections with
+// `enrich`. A forge can only enrich the repositories it hosts, and must host
+// all of the collection's.
 export type GitCollectionParameters = {
   urls?: string[];
   repository_ids?: number[];
@@ -52,17 +70,7 @@ export type GitCollectionParameters = {
   // Also mine each changed file's diff (needs `commits`). Large: roughly
   // 4 KB per commit.
   diffs?: boolean;
-  enrich?: {
-    github?: {
-      resources: GithubResource[];
-      // Creation window of issues, pull requests and releases (RFC 3339,
-      // until exclusive).
-      created_since?: string;
-      created_until?: string;
-      // Re-mine only issues and pull requests updated since then (RFC 3339).
-      since?: string;
-    };
-  };
+  enrich?: Partial<Record<"github" | "gitlab", EnrichRequest>>;
 };
 
 // A row of git's `repositories` dataset.

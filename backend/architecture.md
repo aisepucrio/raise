@@ -29,8 +29,8 @@ Design goals:
             └───────────┘        ┌───────────┐       ┌──────────────────────┐
                                  │ Postgres  │◄─────►│ cmd/worker (River)   │
             ┌────────────┐       │ app data  │       │ queues: git, github, │
-            │cmd/raisectl│──────►│ + River   │       │ jira, stackoverflow, │
-            └────────────┘       │ job queue │       │ default              │
+            │cmd/raisectl│──────►│ + River   │       │ gitlab, jira, stack- │
+            └────────────┘       │ job queue │       │ overflow, default    │
           migrate / users / keys └───────────┘       └──────────┬───────────┘
                                                                 │ git CLI
                                                      ┌──────────▼───────────┐
@@ -85,7 +85,7 @@ backend/
 │       ├── registry.go
 │       ├── git/                 base platform: repositories + local commit mining
 │       ├── github/              forge: implements git.Enricher (reference implementation)
-│       ├── gitlab/              forge: credential test + remote matching (jobs TODO)
+│       ├── gitlab/              forge: gitlab.com and self-managed instances (§5.5)
 │       ├── jira/                source: issues of Jira Cloud projects (§4.4)
 │       └── stackoverflow/       source: questions of Stack Overflow tags (§4.5)
 ├── sqlc.yaml                    one entry per package: <pkg>/query.sql → <pkg>/sqlc/
@@ -180,6 +180,10 @@ type DatasetProvider interface {         // tables to preview and export (§9.2)
     Platform
     Datasets() []Dataset
 }
+type Hosted interface {                  // hosts repositories (forges); lets clients map a URL to its platform
+    Platform
+    Hosts() []string
+}
 type Scheduler interface {               // periodic housekeeping, scheduled by the worker
     Platform
     PeriodicJobs() []*river.PeriodicJob
@@ -188,7 +192,7 @@ type Scheduler interface {               // periodic housekeeping, scheduled by 
 type Enricher interface {                // forges
     Platform
     MatchRemote(host, path string) (RepoRef, bool)
-    CloneAuth(ctx, RepoRef) (*CloneAuth, error)
+    CloneAuth(ctx, Repository, RepoRef) (*CloneAuth, error)      // a credential of the repository's own host
     StartEnrichment(ctx, pgx.Tx, jobkit.Enqueuer, Repository, RepoRef, EnrichRequest) error
     OnCommitsMined(Repository, RepoRef, EnrichRequest, shas []string) []river.InsertManyParams
     RepositoryData(ctx, repoID) ([]DataPart, error)              // what it mined, part by part (platform.DataPart)
@@ -198,11 +202,11 @@ type Enricher interface {                // forges
 
 Capabilities are optional interfaces, checked with type assertions:
 
-| Platform | Platform | Credentialed | Source | git.Enricher | Dashboarder | DatasetProvider | Scheduler |
+| Platform | Platform | Credentialed | Source | git.Enricher, Hosted | Dashboarder | DatasetProvider | Scheduler |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | git | ✓ | | ✓ | | ✓ | ✓ | ✓ |
 | github | ✓ | ✓ | | ✓ | ✓ | ✓ | |
-| gitlab | ✓ | ✓ | | ✓ | | | |
+| gitlab | ✓ | ✓ | | ✓ | ✓ | ✓ | |
 | jira | ✓ | ✓ | ✓ | | ✓ | ✓ | |
 | stackoverflow | ✓ | ✓ | ✓ | | ✓ | ✓ | |
 
@@ -679,6 +683,45 @@ with what is nested in it. Everything runs in one transaction.
   same `platform.DataPart` shape (§4.4), and **Stack Overflow** tags and
   their parts (§4.5).
 
+### 5.5 GitLab (GraphQL)
+
+GitLab follows GitHub's design (§5.3): list numbers, fetch batches in
+parallel, continue long connections, and fetch profiles after the data that
+mentions them. GraphQL returns an item with its labels, notes and commits in
+one query, where REST needs a request for each.
+
+| Resource | Jobs | Writes |
+|---|---|---|
+| `metadata` | `fetch_project` | `gitlab_projects` |
+| `issues` | `list_issues` → `fetch_issues` (20 per query) | `gitlab_issues`, `gitlab_notes` |
+| `merge_requests` | `list_merge_requests` → `fetch_merge_requests` (10 per query) | `gitlab_merge_requests`, `gitlab_merge_request_commits`, `gitlab_notes` |
+| `users` | `fetch_users` (100 per query), `drain_users`, `plan_users` | `gitlab_users`, `gitlab_missing_users` |
+
+- **Complexity limit.** GitLab scores a query by its fields and page sizes
+  before running it, and rejects it above the instance's limit (250 when
+  authenticated, 200 otherwise). The batch and page sizes in `queries.go` keep
+  every query under 200; adding fields to a batch query means measuring it
+  again (`queryComplexity { score limit }`). A query that is still too large,
+  or times out, is split in two (`ErrQueryTooLarge`). The score follows the
+  page size, not the items asked for, so batch queries take it as `$first`.
+- **Usernames only.** Selecting whole user cards on nested items exceeds that
+  limit, so items carry usernames and `fetch_users` gets the profiles.
+- **Filters.** GitLab filters both issues and merge requests by update and
+  creation time, so listings are always in creation order, with stable cursors.
+  Its creation bounds are inclusive; `list` drops items created exactly at
+  `created_until`.
+- **Hosts.** One deployment can mine several instances (`GITLAB_HOSTS`). Jobs
+  carry the repository's host, and the client leases only that host's
+  credentials (§7), so a token never reaches another instance, whether for API
+  calls, credential tests or cloning. API redirects to another host are
+  refused for the same reason. The quota scope is the host.
+- **No commit enrichment.** GitLab's API adds no account to a commit beyond
+  matching its email, so there is no `commits` resource and `OnCommitsMined`
+  does nothing.
+- **Errors.** 401 invalidates the credential, and 429 cools its account down
+  until `Retry-After`; both retry with another credential. 403 and a missing
+  project are permanent.
+
 ---
 
 ## 6. Jobs
@@ -772,7 +815,7 @@ Credentials are a **lab-wide pool** managed by admins: they are not per-user.
   | Platform | Test procedure |
   |---|---|
   | github | `/user` + `/rate_limit` |
-  | gitlab | `/api/v4/user` |
+  | gitlab | GraphQL `currentUser`, on the credential's own instance; a `base_url` outside `GITLAB_HOSTS` is refused without a request |
   | jira | `/rest/api/3/myself` |
   | stackoverflow | `/info` (also reports the daily quota) |
 - **Leasing.** `credential.Pool` implements `platform.Leaser`.
@@ -796,7 +839,7 @@ Credentials are a **lab-wide pool** managed by admins: they are not per-user.
     takes the credential out of rotation, and retries with the next one (up to 3).
   - `Candidates` and `LeaseID(platform, scope, id)` lease one specific
     credential instead, for platforms whose accounts see different data
-    (Jira, §4.4). `LeaseID` returns a `RateLimitedError` while that
+    (Jira, §4.4) or belong to one host (GitLab, §5.5). `LeaseID` returns a `RateLimitedError` while that
     credential is exhausted in scope, and `ErrNoCredential` once it is
     invalid or deleted.
   - When every credential is exhausted, `Lease` returns a `RateLimitedError`
@@ -896,11 +939,12 @@ The API uses huma v2 on chi (`humachi`). The OpenAPI 3.1 spec is served at
 | credentials | `GET/POST /api/credentials`, `POST /api/credentials/{id}/test`, `DELETE /api/credentials/{id}` |
 | collections | `POST/GET /api/collections`, `GET /api/collections/{id}`, `GET /api/collections/{id}/errors`, `POST /api/collections/{id}/cancel` |
 | git | `POST /api/repositories`, `GET/DELETE /api/repositories/{id}`, `GET /api/repositories/{id}/commits/{sha}`, `GET /api/repositories/{id}/data`, `DELETE /api/repositories/{id}/data/{platform}/{key}` (§5.4) |
-| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `jira`, `stackoverflow` |
-| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `jira`, `stackoverflow` |
+| dashboards | `GET /api/{platform}/dashboard`, `GET /api/{platform}/dashboard/graph`, `GET /api/{platform}/dashboard/date-range` for every `Dashboarder` (§9.1): `git`, `github`, `gitlab`, `jira`, `stackoverflow` |
+| preview and export | `GET /api/{platform}/preview`, `GET /api/{platform}/preview/{dataset}`, `GET /api/{platform}/export/{dataset}` for every `DatasetProvider` (§9.2): `git`, `github`, `gitlab`, `jira`, `stackoverflow` |
 | jira | `GET /api/jira/sites/{site_id}/projects/{jira_id}/data`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}/data/{key}`, `DELETE /api/jira/sites/{site_id}/projects/{jira_id}`, `DELETE /api/jira/sites/{site_id}` (§4.4) |
 | stackoverflow | `GET /api/stackoverflow/tags/{tag}/data`, `DELETE /api/stackoverflow/tags/{tag}/data/{key}`, `DELETE /api/stackoverflow/tags/{tag}` (§4.5) |
 | github | `GET /api/github/repositories/{id}`, `GET /api/github/repositories/{id}/issues/{number}`, `GET /api/github/repositories/{id}/pull-requests/{number}`, `GET /api/github/repositories/{id}/commits/{sha}`, `GET /api/github/repositories/{id}/releases/{github_id}`, `GET /api/github/users/{login}` |
+| gitlab | `GET /api/gitlab/repositories/{id}`, `GET /api/gitlab/repositories/{id}/issues/{number}`, `GET /api/gitlab/repositories/{id}/merge-requests/{number}`, `GET /api/gitlab/users/{username}?host=` |
 | health | `GET /healthz` |
 
 **Schema names.** huma names each OpenAPI schema after its Go type, and the
@@ -939,8 +983,10 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
 | Output | `entity`, `entities`, `cards`, `last_mined_at` | `entity`, `interval`, `buckets`, `graphs` | `entity`, `first_at`, `last_at` |
 
 - **Entity.** The thing a dashboard can be scoped to, by its ID as a string:
-  a repository for git and GitHub, a project for Jira (`<site_id>:<jira_id>`),
-  a tag (by name) for Stack Overflow. Unscoped, the dashboard covers all of the platform's data and lists the
+  a repository for git, GitHub and GitLab, a project for Jira
+  (`<site_id>:<jira_id>`), a tag (by name) for Stack Overflow. Git also takes a
+  forge's ID (`github`), which covers the repositories it hosts and lists
+  them as `entities`. Unscoped, the dashboard covers all of the platform's data and lists the
   entities (`{id, name}`) for a selector. An unknown entity is a 404, a
   malformed one a 422.
 - **Window.** `since` is inclusive and `until` exclusive (RFC 3339). Each
@@ -975,6 +1021,7 @@ serves it at fixed paths with fixed inputs. `GET /api/platforms` reports
 |---|---|---|---|
 | git | commits' `authored_at` | repositories (unscoped), commits, authors (distinct lower-cased emails), lines added and deleted, first and last `authored_at`, branches, tags | activity (commits, active authors), total commits (cumulative), churn (lines added, deleted) |
 | github | `github_created_at`; `authored_at` for contributors. The date range covers issues (pull requests included) and releases | repositories (unscoped), issues, open issues, pull requests, open and merged pull requests, releases, contributors (as `contributor_count`, §5.3), stars, forks, watchers (snapshots, summed when unscoped) | activity (issues opened and closed, pull requests opened and merged, releases), totals (issues, pull requests; cumulative) |
+| gitlab | `gitlab_created_at` (comments: their own). The date range covers issues and merge requests | repositories (unscoped), issues, open issues, merge requests, open and merged merge requests, comments (without system notes), stars, forks (snapshots, summed when unscoped) | activity (issues opened and closed, merge requests opened and merged), totals (issues, merge requests; cumulative) |
 | jira | issues' `jira_created_at`; comments' own `jira_created_at` | projects (unscoped), issues, open issues (not in a done status now), resolved issues, comments, reporters, time spent (hours) | activity (issues created and resolved, comments), totals (issues created and resolved; cumulative) |
 | stackoverflow | each post's own `stackoverflow_created_at`; a tag's answers and comments are those under its questions. The date range covers questions | tags (unscoped), questions, answered questions (`is_answered`), answers, accepted answers, comments, participants (distinct users who asked, answered or commented) | activity (questions, answers, comments), totals (questions, answers; cumulative) |
 
@@ -1002,7 +1049,8 @@ the SQL and serves them. `GET /api/platforms` lists each platform's
   column names, as everywhere in the API. A few columns are computed
   (`is_merge`, `kind`, `pull_request_numbers`, Jira's `repository_id`) or
   joined from a parent row (Jira's `project_jira_id` on comments, changelogs,
-  worklogs and commits) and documented as such.
+  worklogs and commits; the repository's `host` on git's datasets, to tell
+  forges apart) and documented as such.
   `raw_payload` is never included. `Dataset.Validate` checks a definition at
   registration, and each platform's tests run it.
 - **Filters are derived from the column types**, so every column is
@@ -1058,8 +1106,7 @@ the SQL and serves them. `GET /api/platforms` lists each platform's
   datasets' column definitions, with bind parameters for every value.
 - Migrations are embedded in the binaries. `raisectl migrate up` applies River's
   migrations first, then the app's goose migrations.
-- Table and column naming conventions, every implemented table, and the planned
-  tables for platforms not built yet are documented in
+- Table and column naming conventions, and every table are documented in
   [database.md](database.md).
 
 ---
@@ -1133,6 +1180,15 @@ collection and one 1,118-commit spf13/cobra collection):
   since 2024), and CSV, JSON and JSON Lines exports returned every row (1,118
   commits, 1,920 commit files). The GitHub datasets were exercised with every
   filter, sort and search on empty tables only.
+- GitLab (§5.5): project metadata, issues, merge requests, notes, MR commits,
+  dashboard, datasets and data removal. Verified through the whole stack
+  against public gitlab.com projects (gitlab-org/api/client-go and
+  gitlab-org/cli, items created 2025-09-01 to 2025-09-20), unauthenticated
+  through a proxy that stood in for a self-managed host: item counts matched
+  GitLab's, comments and commits matched every checked merge request, a
+  re-run converged to the same rows, and every query scored at most 194.
+  Profiles were answered by the proxy, since GitLab only serves them to
+  authenticated requests. **Not yet run with a real token.**
 - GitHub releases and their assets. Verified against spf13/cobra (27
   releases), cli/cli (206 releases, 3,822 assets) and
   adoptium/temurin21-binaries (238 releases, 52,710 assets): every release's
@@ -1192,8 +1248,8 @@ collection and one 1,118-commit spf13/cobra collection):
 - Dashboard windows starting mid-interval (§9.1): activity leaves out data
   before `since` while the totals start with it
   (`TestActivityWindowStartsMidInterval`, and end to end against SQL counts).
-- Frontend (frontend/ARCHITECTURE.md): the GitHub, Jira and Stack
-  Overflow screens, login, user management, credential management, password change and the
+- Frontend (frontend/ARCHITECTURE.md): the GitHub, GitLab, Jira and
+  Stack Overflow screens, login, user management, credential management, password change and the
   collections (Jobs) screen use this API, served from one origin (Vite's dev
   proxy, or nginx).
 
@@ -1208,8 +1264,8 @@ TODO, in rough priority order:
   weren't bumped are only refreshed by full runs (§4.5). An opt-in comment
   sweep (`/questions/{ids}/comments` with `fromdate`) could add new comments
   to incremental runs, at a request per 100 stored posts.
-- GitLab enrichment, plus scoping credentials by host for self-managed
-  instances.
+- Run a GitLab collection with a real token, `users` included, on gitlab.com
+  and on a self-managed instance, and record the result above.
 
 ---
 
@@ -1222,6 +1278,7 @@ TODO, in rough priority order:
 | Platforms as vertical slices behind capability interfaces | adding a platform doesn't touch shared code |
 | Git as the base platform; forges implement `git.Enricher` | the repository is the central concept; the import direction expresses that |
 | GitHub through GraphQL, not REST | one query per batch of items with all nested data instead of one request per resource per item; listing IDs then fetching batches in parallel keeps the parallelism despite cursor pagination |
+| GitLab credentials bound to their instance (`base_url`), hosts allowlisted | tokens belong to one instance; the allowlist keeps them away from servers a user names |
 | One `<package>_test.go` per package, fixtures in `testdata/` | tests are in a predictable place, and staying in the package keeps unexported code testable (a `tests/` folder would be a separate package) |
 | git CLI + custom parser for commit mining | performance on large histories; no extra runtime dependency |
 | Commits keyed by SHA and shared across repositories | forks are common in mining datasets and are stored once |

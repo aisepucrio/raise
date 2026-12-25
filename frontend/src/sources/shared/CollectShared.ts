@@ -11,6 +11,8 @@ export type RunCollectWithFeedbackParams = {
   errorFallbackMessage?: string;
   source: SourceId;
   navigate: NavigateFunction;
+  // What to do once started, instead of going to the Jobs page.
+  onStarted?: () => void;
 };
 
 // Checks whether a string exists in the list, ignoring case, to avoid visual duplicates.
@@ -38,6 +40,7 @@ export async function runCollectWithFeedback({
   errorFallbackMessage,
   source,
   navigate,
+  onStarted,
 }: RunCollectWithFeedbackParams): Promise<void> {
   const sourceLabel = sourceLabels[source];
 
@@ -48,7 +51,8 @@ export async function runCollectWithFeedback({
       description:
         successDescription ?? `${sourceLabel} collection started successfully.`,
     });
-    navigate(`/jobs?source=${source}`);
+    if (onStarted) onStarted();
+    else navigate(`/jobs?source=${source}`);
   } catch (error) {
     const message = getQueryErrorMessage(
       error,

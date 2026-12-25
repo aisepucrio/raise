@@ -37,7 +37,7 @@ const STATUS_COLORS: Record<Credential["status"], string> = {
 };
 
 // Whether the platform is mined today: it starts collections (git) or serves
-// mined data (github, an enrichment of git collections).
+// mined data (github and gitlab, enrichments of git collections).
 function isMined(platform: PlatformInfo) {
   return platform.can_collect || platform.has_dashboard;
 }
@@ -357,7 +357,7 @@ export default function CredentialsPage() {
                   <TableCell colSpan={7} className="py-6 text-center">
                     No credentials yet.{" "}
                     {isAdmin
-                      ? "Add a GitHub token above to mine issues, pull requests and more."
+                      ? "Add a GitHub or GitLab token above to mine issues, pull requests, merge requests and more."
                       : "Ask an admin to add one."}
                   </TableCell>
                 </TableRow>

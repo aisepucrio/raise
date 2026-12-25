@@ -2,12 +2,12 @@
 
 The React single-page application for Raise, a repository and mining tool for
 software-engineering data. It lets users configure collections, monitor jobs,
-view summary charts, and preview or export mined data from GitHub, Jira, and
-Stack Overflow.
+view summary charts, and preview or export mined data from GitHub, GitLab,
+Jira, and Stack Overflow.
 
 It uses the backend in [`backend/`](../backend/): users log in with
-a session cookie, the GitHub screens read the `git` and `github` platforms,
-the Jira screens read `jira`, and the Stack Overflow screens read
+a session cookie, the GitHub and GitLab screens read the `git` platform and
+`github` or `gitlab`, the Jira screens read `jira`, and the Stack Overflow screens read
 `stackoverflow`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the code
 organisation, API contracts, known gaps, and planned work.
 
@@ -90,7 +90,7 @@ and fails on unformatted files, any type error, or any lint error. For
 shared UI changes, also inspect the relevant Storybook stories.
 
 `npm run start` (the Docker production path) runs `vite build --watch` without
-type-checking. The unit suite covers collection URL parsers, the GitHub,
+type-checking. The unit suite covers collection URL parsers, the forge,
 Jira and Stack Overflow collection-parameter builders, the API contract helpers (date windows,
 dataset query strings, dashboard cards and series) and the export and delete
 guards; it does not test rendered pages or end-to-end flows. See the architecture document's
@@ -102,15 +102,15 @@ guards; it does not test rendered pages or end-to-end flows. See the architectur
 |---|---|
 | `/login` | The only public route. Other routes redirect here without a session and return to the requested page after logging in. |
 | `/` or `/overview?source=github` | Summary cards and time-series charts; filter by repository (Jira: project; Stack Overflow: tag) and dates. |
-| `/collect?source=github` | Configure and start mining (researcher or admin): pick or type repositories, choose what to collect (commits need no token; GitHub data needs one), optionally limit GitHub items by date. On Jira (`source=jira`): a site, its projects (by key or any Jira URL), optional issue types, dates and linked commits; it needs a Jira token. On Stack Overflow: tags (by name or tag URL), optional user profiles and dates; it needs a Stack Overflow key. Successful submission opens Jobs. |
-| `/preview?source=github&section=issues` | Every git and GitHub dataset, grouped in the sidebar under Git and GitHub (Jira and Stack Overflow: every dataset of the platform). Browse server-paginated data, search, sort, hide columns, inspect cells, and export the filtered table as JSON or CSV. |
+| `/collect?source=github` | Configure and start mining (researcher or admin): add GitHub or GitLab repositories by URL, choose what to collect (commits need no token; GitHub and GitLab data needs one), optionally limit issues, pull or merge requests by date. The options follow the repository's URL: adding a GitLab one switches the screen to GitLab (`source=gitlab`), and back. On Jira (`source=jira`): a site, its projects (by key or any Jira URL), optional issue types, dates and linked commits; it needs a Jira token. On Stack Overflow: tags (by name or tag URL), optional user profiles and dates; it needs a Stack Overflow key. Successful submission opens Jobs. |
+| `/preview?source=github&section=issues` | Every git and GitHub dataset, grouped in the sidebar under Git and GitHub (GitLab: likewise; Jira and Stack Overflow: every dataset of the platform). Browse server-paginated data, search, sort, hide columns, inspect cells, and export the filtered table as JSON or CSV. |
 | `/jobs` | Collections with their progress, polled every five seconds while one runs; view a collection's error log, cancel running ones or run a settled one again. |
 | `/credentials` | Researchers see the lab's platform tokens (status, quota left, secret hints); admins add, re-test and delete them. Tokens are tested as they are added. |
-| `/entities?source=github` | Admin only. Named after what the platform mines from: **Repositories** on GitHub, **Projects** on Jira, **Tags** on Stack Overflow. On GitHub: list repositories, see what was collected for each (items per kind of data, shared with forks, last collected), remove one kind of data, or delete a repository with everything collected for it. On Jira: the same for projects, grouped by site, and deleting a whole site with its projects and users. On Stack Overflow: the same for tags; questions another collected tag also has are kept. |
+| `/entities?source=github` | Admin only. Named after what the platform mines from: **Repositories** on GitHub and GitLab, **Projects** on Jira, **Tags** on Stack Overflow. On GitHub and GitLab: list the platform's repositories, see what was collected for each (items per kind of data, shared with forks, last collected), remove one kind of data, or delete a repository with everything collected for it. On Jira: the same for projects, grouped by site, and deleting a whole site with its projects and users. On Stack Overflow: the same for tags; questions another collected tag also has are kept. |
 | `/users` | Admin only: list users; add them, edit them (username, role, active or disabled, password reset) and delete them. Admins can't change their own role or status or delete themselves. |
 | `/password` | Any user: change their own password (current password, then the new one twice). Opened from the lock button next to **Log out**. |
 
-Supported `source` values are `github`, `jira`, and `stackoverflow`. The default
+Supported `source` values are `github`, `gitlab`, `jira`, and `stackoverflow`. The default
 is GitHub. Preview sections and URL normalisation are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md#3-routing-and-state).
 

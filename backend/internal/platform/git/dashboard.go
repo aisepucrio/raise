@@ -12,29 +12,29 @@ import (
 
 var _ platform.Dashboarder = (*Platform)(nil)
 
-// The git dashboard's entities are repositories, and its window applies to
+// The git dashboard's entities are repositories and forges, and its window applies to
 // commits' authored_at. Authors are distinct lower-cased author emails.
 
 func (p *Platform) Dashboard(ctx context.Context, f platform.DashboardFilter) (platform.Dashboard, error) {
-	repoID, entity, entities, err := p.dashboardScope(ctx, f)
+	repoIDs, entity, entities, err := p.dashboardScope(ctx, f)
 	if err != nil {
 		return platform.Dashboard{}, err
 	}
-	repos, err := p.q.DashboardRepositories(ctx, repoID)
+	repos, err := p.q.DashboardRepositories(ctx, repoIDs)
 	if err != nil {
 		return platform.Dashboard{}, err
 	}
-	commits, err := p.q.DashboardCommits(ctx, sqlc.DashboardCommitsParams{RepositoryID: repoID, Since: f.Since, Until: f.Until})
+	commits, err := p.q.DashboardCommits(ctx, sqlc.DashboardCommitsParams{RepositoryIds: repoIDs, Since: f.Since, Until: f.Until})
 	if err != nil {
 		return platform.Dashboard{}, err
 	}
-	refs, err := p.q.DashboardRefs(ctx, repoID)
+	refs, err := p.q.DashboardRefs(ctx, repoIDs)
 	if err != nil {
 		return platform.Dashboard{}, err
 	}
 
 	var cards []platform.DashboardCard
-	if repoID == nil {
+	if entities != nil {
 		cards = append(cards, platform.IntCard("repositories", "Repositories", repos.RepositoryCount).Snapshot())
 	}
 	cards = append(cards,
@@ -56,12 +56,12 @@ func (p *Platform) Dashboard(ctx context.Context, f platform.DashboardFilter) (p
 }
 
 func (p *Platform) DashboardGraphs(ctx context.Context, f platform.GraphFilter) (platform.DashboardGraphs, error) {
-	repoID, entity, _, err := p.dashboardScope(ctx, f.DashboardFilter)
+	repoIDs, entity, _, err := p.dashboardScope(ctx, f.DashboardFilter)
 	if err != nil {
 		return platform.DashboardGraphs{}, err
 	}
 	rows, err := p.q.DashboardCommitActivity(ctx, sqlc.DashboardCommitActivityParams{
-		Interval: string(f.Interval), RepositoryID: repoID, Since: f.Since, Until: f.Until,
+		Interval: string(f.Interval), RepositoryIds: repoIDs, Since: f.Since, Until: f.Until,
 	})
 	if err != nil {
 		return platform.DashboardGraphs{}, err
@@ -89,37 +89,53 @@ func (p *Platform) DashboardGraphs(ctx context.Context, f platform.GraphFilter) 
 }
 
 func (p *Platform) DashboardDateRange(ctx context.Context, f platform.DashboardFilter) (platform.DashboardDateRange, error) {
-	repoID, entity, _, err := p.dashboardScope(ctx, f)
+	repoIDs, entity, _, err := p.dashboardScope(ctx, f)
 	if err != nil {
 		return platform.DashboardDateRange{}, err
 	}
-	r, err := p.q.DashboardDateRange(ctx, repoID)
+	r, err := p.q.DashboardDateRange(ctx, repoIDs)
 	if err != nil {
 		return platform.DashboardDateRange{}, err
 	}
 	return platform.DashboardDateRange{Entity: entity, FirstAt: platform.NullTime(r.FirstAt), LastAt: platform.NullTime(r.LastAt)}, nil
 }
 
-// dashboardScope resolves the filter's repository. Unscoped, it lists every
-// repository as an entity instead.
-func (p *Platform) dashboardScope(ctx context.Context, f platform.DashboardFilter) (*int64, *platform.DashboardEntity, []platform.DashboardEntity, error) {
-	repoID, err := f.EntityID()
-	if err != nil {
-		return nil, nil, nil, err
+// dashboardScope resolves the filter's entity to the repositories it covers
+// (nil for all): one repository, or a forge (e.g. "github"), which covers the
+// repositories it hosts. Unless scoped to one repository, it also lists those
+// the dashboard can be narrowed to.
+func (p *Platform) dashboardScope(ctx context.Context, f platform.DashboardFilter) ([]int64, *platform.DashboardEntity, []platform.DashboardEntity, error) {
+	forge, isForge := p.enrichers[platform.ID(f.Entity)]
+	var repoID *int64
+	if !isForge {
+		var err error
+		if repoID, err = f.EntityID(); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	rows, err := p.q.ListDashboardEntities(ctx, repoID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	entities := make([]platform.DashboardEntity, len(rows))
-	for i, r := range rows {
-		entities[i] = platform.DashboardEntity{ID: strconv.FormatInt(r.ID, 10), Name: r.Host + "/" + r.Path}
+	// Not nil even when empty: a forge without repositories covers none.
+	ids := make([]int64, 0, len(rows))
+	entities := make([]platform.DashboardEntity, 0, len(rows))
+	for _, r := range rows {
+		if isForge {
+			if _, ok := forge.MatchRemote(r.Host, r.Path); !ok {
+				continue
+			}
+		}
+		ids = append(ids, r.ID)
+		entities = append(entities, platform.DashboardEntity{ID: strconv.FormatInt(r.ID, 10), Name: r.Host + "/" + r.Path})
 	}
-	if repoID == nil {
+	switch {
+	case isForge:
+		return ids, &platform.DashboardEntity{ID: f.Entity, Name: f.Entity}, entities, nil
+	case repoID == nil:
 		return nil, nil, entities, nil
-	}
-	if len(entities) == 0 {
+	case len(entities) == 0:
 		return nil, nil, nil, fmt.Errorf("%w: repository %d", apperr.ErrNotFound, *repoID)
 	}
-	return repoID, &entities[0], nil, nil
+	return ids, &entities[0], nil, nil
 }

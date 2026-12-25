@@ -34,19 +34,23 @@ import {
   resolveDestructiveBlockReason,
 } from "@/sources/shared/DataManagement";
 import { platformLabel } from "@/sources";
+import { forgeOfHost, forges, type ForgeId } from "./forges";
+import { useForgeHosts } from "./useForgeHosts";
 
-// The GitHub source's entities page (/entities?source=github): registered
+// A forge's entities page (/entities?source=github): its registered
 // repositories and what was mined for each (backend README,
 // Managing repositories). Admins remove a repository with everything mined
 // for it, or one part of its data. Commits are shared between forks, so
 // items another repository also contains are kept for it.
-export default function GithubRepositories() {
+export function ForgeRepositories({ forge }: { forge: ForgeId }) {
+  const { label: forgeLabel } = forges[forge];
+  const hosts = useForgeHosts();
   const [searchParams, setSearchParams] = useSearchParams();
   const [filter, setFilter] = useState("");
   const repositoriesQuery = useRepositoriesQuery();
 
   // The selected repository lives in the URL, so it survives reloads.
-  const selectedId = Number(searchParams.get("repository")) || null;
+  const urlId = Number(searchParams.get("repository")) || null;
   function select(id: number | null) {
     setSearchParams(
       (current) => {
@@ -63,11 +67,23 @@ export default function GithubRepositories() {
   const isPending = !hasList && repositoriesQuery.isPending;
   const loadError = repositoriesQuery.error;
 
+  const forgeRepositories = useMemo(
+    () =>
+      (repositoriesQuery.data ?? []).filter(
+        (r) => forgeOfHost(r.host, hosts) === forge,
+      ),
+    [repositoriesQuery.data, hosts, forge],
+  );
   const repositories = useMemo(() => {
     const term = filter.trim().toLowerCase();
-    const all = repositoriesQuery.data ?? [];
-    return term ? all.filter((r) => r.url.toLowerCase().includes(term)) : all;
-  }, [repositoriesQuery.data, filter]);
+    return term
+      ? forgeRepositories.filter((r) => r.url.toLowerCase().includes(term))
+      : forgeRepositories;
+  }, [forgeRepositories, filter]);
+  // Switching the source keeps the URL's repository, which isn't this
+  // forge's: nothing is selected then.
+  const selectedId =
+    hasList && !forgeRepositories.some((r) => r.id === urlId) ? null : urlId;
 
   return (
     <section className="flex min-h-0 flex-col gap-4">
@@ -77,7 +93,7 @@ export default function GithubRepositories() {
             <FormInput
               id="repositories-filter"
               label="Filter"
-              placeholder="owner/name or host"
+              placeholder={`${forges[forge].pathFormat} or host`}
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
               wrapperClassName="min-w-0 flex-1"
@@ -141,7 +157,7 @@ export default function GithubRepositories() {
                     <TableCell colSpan={3} className="py-6 text-center">
                       {filter.trim()
                         ? "No repository matches the filter."
-                        : "No repositories yet. Collections register them."}
+                        : `No ${forgeLabel} repositories yet. Collections register them.`}
                     </TableCell>
                   </TableRow>
                 ) : null}
@@ -170,6 +186,7 @@ export default function GithubRepositories() {
           <RepositoryDetail
             key={selectedId}
             id={selectedId}
+            forgeLabel={forgeLabel}
             onDeleted={() => select(null)}
           />
         )}
@@ -224,9 +241,11 @@ function RepositoryRow({
 
 function RepositoryDetail({
   id,
+  forgeLabel,
   onDeleted,
 }: {
   id: number;
+  forgeLabel: string;
   onDeleted: () => void;
 }) {
   const dataQuery = useRepositoryDataQuery(id);
@@ -367,7 +386,7 @@ function RepositoryDetail({
         onRemove={(part) => void handleRemove(part)}
       />
       <p className="text-xs text-(--color-secondary-muted)">
-        GitHub user profiles aren't tied to one repository, so they aren't
+        {forgeLabel} user profiles aren't tied to one repository, so they aren't
         listed here. Data can't be removed while a collection of the repository
         is running.
       </p>
@@ -375,6 +394,7 @@ function RepositoryDetail({
       <DeleteRepositoryModal
         open={isDeleteOpen}
         data={dataQuery.data}
+        forgeLabel={forgeLabel}
         blockedReason={destructiveBlockedReason}
         onClose={() => setIsDeleteOpen(false)}
         onDeleted={onDeleted}
@@ -388,12 +408,14 @@ function RepositoryDetail({
 function DeleteRepositoryModal({
   open,
   data,
+  forgeLabel,
   blockedReason,
   onClose,
   onDeleted,
 }: {
   open: boolean;
   data: RepositoryData;
+  forgeLabel: string;
   blockedReason: string | null;
   onClose: () => void;
   onDeleted: () => void;
@@ -436,7 +458,7 @@ function DeleteRepositoryModal({
               )
               .join(
                 ", ",
-              )}.${sharedNote} GitHub user profiles are shared across repositories and are kept. It can't be undone.`
+              )}.${sharedNote} ${forgeLabel} user profiles are shared across repositories and are kept. It can't be undone.`
           : `Nothing was collected for ${fullRepoLabel} yet. Deleting it removes its registration. It can't be undone.`
       }
       blockedReason={blockedReason}

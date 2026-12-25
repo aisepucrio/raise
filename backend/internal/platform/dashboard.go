@@ -302,7 +302,7 @@ func BuildGraphs(f GraphFilter, entity *DashboardEntity, points Points, specs ..
 }
 
 type dashboardInput struct {
-	Entity string    `query:"entity" doc:"ID of the entity to scope to (for git and github, a repository ID). Empty for all of the platform's data"`
+	Entity string    `query:"entity" doc:"ID of the entity to scope to (for git, github and gitlab, a repository ID; for git also a forge, e.g. github, to cover the repositories it hosts). Empty for all of the platform's data"`
 	Since  time.Time `query:"since" doc:"Only data from this time on (RFC 3339, inclusive)"`
 	Until  time.Time `query:"until" doc:"Only data before this time (RFC 3339, exclusive)"`
 }
@@ -310,7 +310,7 @@ type dashboardInput struct {
 // graphInput repeats dashboardInput's fields: huma ignores the fields of an
 // unexported embedded struct.
 type graphInput struct {
-	Entity   string    `query:"entity" doc:"ID of the entity to scope to (for git and github, a repository ID). Empty for all of the platform's data"`
+	Entity   string    `query:"entity" doc:"ID of the entity to scope to (for git, github and gitlab, a repository ID; for git also a forge, e.g. github, to cover the repositories it hosts). Empty for all of the platform's data"`
 	Since    time.Time `query:"since" doc:"Only data from this time on (RFC 3339, inclusive)"`
 	Until    time.Time `query:"until" doc:"Only data before this time (RFC 3339, exclusive)"`
 	Interval Interval  `query:"interval" enum:"day,week,month,year" default:"month"`
@@ -335,7 +335,7 @@ func (in dashboardInput) filter() (DashboardFilter, error) {
 }
 
 type dateRangeInput struct {
-	Entity string `query:"entity" doc:"ID of the entity to scope to (for git and github, a repository ID). Empty for all of the platform's data"`
+	Entity string `query:"entity" doc:"ID of the entity to scope to (for git, github and gitlab, a repository ID; for git also a forge, e.g. github, to cover the repositories it hosts). Empty for all of the platform's data"`
 }
 
 // RegisterDashboardRoutes serves d's dashboard at /api/{platform}/dashboard,

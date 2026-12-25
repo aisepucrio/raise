@@ -1,135 +1,82 @@
-// Package gitlab is a forge for repositories hosted on GitLab (gitlab.com or
-// self-managed). Credential testing and remote matching are implemented;
-// enrichment jobs are not yet.
+// Package gitlab is a forge: it enriches git repositories hosted on GitLab
+// (gitlab.com or self-managed) with project metadata, issues and merge
+// requests with their notes, and the profiles of the accounts involved, from
+// the GraphQL API.
 package gitlab
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
-	"raise/internal/apperr"
-	"raise/internal/jobkit"
 	"raise/internal/platform"
 	"raise/internal/platform/git"
+	"raise/internal/platform/gitlab/sqlc"
 )
 
 const ID platform.ID = "gitlab"
 
 type Config struct {
-	Hosts []string
+	// Hosts are the GitLab instances this forge recognises. Credentials are
+	// only ever sent to these.
+	Hosts       []string
+	Concurrency int
 }
 
 type Platform struct {
-	cfg  Config
-	deps platform.Deps
+	cfg    Config
+	deps   platform.Deps
+	q      *sqlc.Queries
+	client *Client
 }
 
 var (
 	_ platform.Credentialed = (*Platform)(nil)
+	_ platform.Hosted       = (*Platform)(nil)
 	_ git.Enricher          = (*Platform)(nil)
 )
 
 func New(deps platform.Deps, cfg Config) *Platform {
-	if len(cfg.Hosts) == 0 {
-		cfg.Hosts = []string{"gitlab.com"}
+	hosts := []string{}
+	for _, h := range cfg.Hosts {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			hosts = append(hosts, h)
+		}
 	}
-	return &Platform{cfg: cfg, deps: deps}
+	if len(hosts) == 0 {
+		hosts = []string{defaultHost}
+	}
+	cfg.Hosts = hosts
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 10
+	}
+	return &Platform{
+		cfg:    cfg,
+		deps:   deps,
+		q:      sqlc.New(deps.DB),
+		client: NewClient(deps.HTTP, deps.Credentials, cfg.Hosts),
+	}
 }
 
-func (p *Platform) ID() platform.ID                      { return ID }
-func (p *Platform) Queues() map[string]river.QueueConfig { return nil }
-func (p *Platform) RegisterWorkers(*river.Workers)       {}
-func (p *Platform) RegisterRoutes(huma.API)              {}
+func (p *Platform) ID() platform.ID { return ID }
 
-func (p *Platform) CredentialKinds() []platform.CredentialKind {
-	return []platform.CredentialKind{{
-		Name:        "personal_access_token",
-		Description: "Personal access token with read_api and read_repository scopes.",
-		Fields: []platform.Field{
-			{Name: "base_url", Label: "GitLab URL (default https://gitlab.com)", Optional: true},
-			{Name: "token", Label: "Token", Secret: true},
-		},
-	}}
+func (p *Platform) Hosts() []string { return p.cfg.Hosts }
+
+func (p *Platform) Queues() map[string]river.QueueConfig {
+	return map[string]river.QueueConfig{queue: {MaxWorkers: p.cfg.Concurrency}}
 }
 
-func baseURL(c platform.Credential) string {
-	if u := c.Field("base_url"); u != "" {
-		return strings.TrimRight(u, "/")
-	}
-	return "https://gitlab.com"
+func (p *Platform) RegisterWorkers(w *river.Workers) {
+	river.AddWorker(w, &fetchProjectWorker{p: p})
+	river.AddWorker(w, &listIssuesWorker{p: p})
+	river.AddWorker(w, &fetchIssuesWorker{p: p})
+	river.AddWorker(w, &listMergeRequestsWorker{p: p})
+	river.AddWorker(w, &fetchMergeRequestsWorker{p: p})
+	river.AddWorker(w, &fetchConnectionWorker{p: p})
+	river.AddWorker(w, &planUsersWorker{p: p})
+	river.AddWorker(w, &fetchUsersWorker{p: p})
+	river.AddWorker(w, &drainUsersWorker{p: p})
 }
 
-func (p *Platform) TestCredential(ctx context.Context, c platform.Credential) (platform.TestResult, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL(c)+"/api/v4/user", nil)
-	if err != nil {
-		return platform.TestResult{}, err
-	}
-	req.Header.Set("PRIVATE-TOKEN", c.Field("token"))
-	resp, err := p.deps.HTTP.Do(req)
-	if err != nil {
-		return platform.TestResult{}, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
-		return platform.TestResult{OK: false, Reason: "invalid, expired or revoked token"}, nil
-	case http.StatusForbidden:
-		return platform.TestResult{OK: false, Reason: "token lacks the read_api scope"}, nil
-	default:
-		return platform.TestResult{}, fmt.Errorf("unexpected response from GitLab: %s", resp.Status)
-	}
-	var user struct {
-		Username string `json:"username"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
-		return platform.TestResult{}, err
-	}
-	return platform.TestResult{OK: true, Identity: user.Username}, nil
-}
-
-// MatchRemote accepts nested groups: the last path segment is the project
-// name and everything before it the namespace.
-func (p *Platform) MatchRemote(host, path string) (git.RepoRef, bool) {
-	if !slices.Contains(p.cfg.Hosts, host) {
-		return git.RepoRef{}, false
-	}
-	i := strings.LastIndex(path, "/")
-	if i <= 0 || i == len(path)-1 {
-		return git.RepoRef{}, false
-	}
-	return git.RepoRef{Platform: ID, Owner: path[:i], Name: path[i+1:]}, true
-}
-
-// CloneAuth uses any active GitLab credential.
-// TODO: scope credentials by host once self-managed instances are in use.
-func (p *Platform) CloneAuth(ctx context.Context, _ git.RepoRef) (*git.CloneAuth, error) {
-	lease, err := p.deps.Credentials.Lease(ctx, ID, "api")
-	if err != nil {
-		return nil, err
-	}
-	return &git.CloneAuth{Username: "oauth2", Password: lease.Credential().Field("token")}, nil
-}
-
-func (p *Platform) StartEnrichment(context.Context, pgx.Tx, jobkit.Enqueuer, git.Repository, git.RepoRef, git.EnrichRequest) error {
-	return fmt.Errorf("%w: gitlab enrichment", apperr.ErrNotImplemented)
-}
-
-func (p *Platform) OnCommitsMined(git.Repository, git.RepoRef, git.EnrichRequest, []string) []river.InsertManyParams {
-	return nil
-}
-
-// RepositoryData has no parts until GitLab enrichment is implemented.
-func (p *Platform) RepositoryData(context.Context, int64) ([]git.DataPart, error) { return nil, nil }
-
-func (p *Platform) DeleteRepositoryData(_ context.Context, _ pgx.Tx, _ int64, key string) error {
-	return fmt.Errorf("%w: gitlab has no data part %q", apperr.ErrNotFound, key)
-}
+func (p *Platform) RegisterRoutes(api huma.API) { p.registerRoutes(api) }

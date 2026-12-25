@@ -4,6 +4,9 @@ import "raise/internal/platform"
 
 var _ platform.DatasetProvider = (*Platform)(nil)
 
+// hostCol tells the repositories of each forge apart.
+var hostCol = platform.TextCol("host").Expression("r.host").Describe("The repository's host, e.g. github.com")
+
 // Datasets are git's tables as previews and exports. Commits and their files
 // are listed once per repository that contains them, so forks repeat them,
 // each with its repository_id.
@@ -27,9 +30,10 @@ func (p *Platform) Datasets() []platform.Dataset {
 		{
 			Name: "commits",
 			Doc:  "Mined commits, one row per repository that contains them.",
-			From: "repository_commits rc JOIN commits c ON c.sha = rc.sha",
+			From: "repository_commits rc JOIN repositories r ON r.id = rc.repository_id JOIN commits c ON c.sha = rc.sha",
 			Columns: []platform.Column{
 				platform.IntCol("repository_id").Expression("rc.repository_id"),
+				hostCol,
 				platform.TextCol("sha").Expression("c.sha"),
 				platform.TextArrayCol("parent_shas"),
 				platform.BoolCol("is_merge").Expression("cardinality(c.parent_shas) > 1").
@@ -52,9 +56,10 @@ func (p *Platform) Datasets() []platform.Dataset {
 		{
 			Name: "commit-files",
 			Doc:  "Files changed by each non-merge commit, one row per repository that contains the commit.",
-			From: "repository_commits rc JOIN commits c ON c.sha = rc.sha JOIN commit_files f ON f.sha = rc.sha",
+			From: "repository_commits rc JOIN repositories r ON r.id = rc.repository_id JOIN commits c ON c.sha = rc.sha JOIN commit_files f ON f.sha = rc.sha",
 			Columns: []platform.Column{
 				platform.IntCol("repository_id").Expression("rc.repository_id"),
+				hostCol,
 				platform.TextCol("sha").Expression("f.sha"),
 				platform.TimeCol("authored_at").Expression("c.authored_at").Describe("The commit's author date"),
 				platform.TextCol("path").Expression("f.path").Searchable(),
@@ -71,10 +76,11 @@ func (p *Platform) Datasets() []platform.Dataset {
 			Name: "commit-diffs",
 			Doc: "Text diffs of the files changed by each non-merge commit, one row per repository that contains the commit. " +
 				"Mined only by collections with diffs: true.",
-			From: "repository_commits rc JOIN commits c ON c.sha = rc.sha JOIN commit_file_diffs d ON d.sha = rc.sha " +
+			From: "repository_commits rc JOIN repositories r ON r.id = rc.repository_id JOIN commits c ON c.sha = rc.sha JOIN commit_file_diffs d ON d.sha = rc.sha " +
 				"JOIN commit_files f ON f.sha = d.sha AND f.path = d.path",
 			Columns: []platform.Column{
 				platform.IntCol("repository_id").Expression("rc.repository_id"),
+				hostCol,
 				platform.TextCol("sha").Expression("d.sha"),
 				platform.TimeCol("authored_at").Expression("c.authored_at").Describe("The commit's author date"),
 				platform.TextCol("path").Expression("d.path").Searchable(),
@@ -93,9 +99,10 @@ func (p *Platform) Datasets() []platform.Dataset {
 		{
 			Name: "refs",
 			Doc:  "Branch and tag tips seen when each repository's commits were last planned.",
-			From: "repository_refs",
+			From: "repository_refs rr JOIN repositories r ON r.id = rr.repository_id",
 			Columns: []platform.Column{
 				platform.IntCol("repository_id"),
+				hostCol,
 				platform.TextCol("name").Searchable(),
 				platform.TextCol("kind").
 					Expression("CASE WHEN name LIKE 'refs/heads/%' THEN 'branch' WHEN name LIKE 'refs/tags/%' THEN 'tag' ELSE 'other' END").

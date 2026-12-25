@@ -36,6 +36,7 @@ type Config struct {
 	GitHubHosts       []string `env:"GITHUB_HOSTS" envDefault:"github.com" envSeparator:","`
 	GitHubConcurrency int      `env:"GITHUB_CONCURRENCY" envDefault:"20"`
 	GitLabHosts       []string `env:"GITLAB_HOSTS" envDefault:"gitlab.com" envSeparator:","`
+	GitLabConcurrency int      `env:"GITLAB_CONCURRENCY" envDefault:"10"`
 
 	// Sources
 	JiraHosts       []string `env:"JIRA_HOSTS" envDefault:"*.atlassian.net" envSeparator:","`
@@ -90,6 +91,10 @@ func (c Config) WorkerDBMaxConns(activeQueues []string) int32 {
 	if ghWorkers <= 0 {
 		ghWorkers = 20
 	}
+	glWorkers := c.GitLabConcurrency
+	if glWorkers <= 0 {
+		glWorkers = 10
+	}
 	jiraWorkers := c.JiraConcurrency
 	if jiraWorkers <= 0 {
 		jiraWorkers = 10
@@ -102,6 +107,7 @@ func (c Config) WorkerDBMaxConns(activeQueues []string) int32 {
 		"default":       5,
 		"git":           gitWorkers,
 		"github":        ghWorkers,
+		"gitlab":        glWorkers,
 		"jira":          jiraWorkers,
 		"stackoverflow": soWorkers,
 	}

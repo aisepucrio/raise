@@ -34,6 +34,7 @@ type Platform struct {
 
 var (
 	_ platform.Credentialed = (*Platform)(nil)
+	_ platform.Hosted       = (*Platform)(nil)
 	_ git.Enricher          = (*Platform)(nil)
 )
 
@@ -59,6 +60,8 @@ func New(deps platform.Deps, cfg Config) *Platform {
 }
 
 func (p *Platform) ID() platform.ID { return ID }
+
+func (p *Platform) Hosts() []string { return p.cfg.Hosts }
 
 func (p *Platform) Queues() map[string]river.QueueConfig {
 	return map[string]river.QueueConfig{queue: {MaxWorkers: p.cfg.Concurrency}}

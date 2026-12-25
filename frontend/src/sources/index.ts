@@ -1,12 +1,13 @@
 import type { PlatformId } from "@/data";
 
 // Sources available in the application.
-export const sourceIds = ["github", "jira", "stackoverflow"] as const;
+export const sourceIds = ["github", "gitlab", "jira", "stackoverflow"] as const;
 
-// Sections of preview available for each source. GitHub's are every git and
-// GitHub dataset (backend architecture.md §9.2), in the order of the
-// sidebar, grouped by platform (sectionPreviewGroupsBySource); Jira's and
-// Stack Overflow's are every dataset of their platform.
+// Sections of preview available for each source, in the order of the sidebar.
+// GitHub's and GitLab's are every dataset of git and of their own platform
+// (backend architecture.md §9.2), grouped by platform
+// (sectionPreviewGroupsBySource); Jira's and Stack Overflow's are every
+// dataset of their platform.
 export const sectionPreviewIdsBySource = {
   github: [
     "repositories",
@@ -25,6 +26,20 @@ export const sectionPreviewIdsBySource = {
     "github-commits",
     "releases",
     "release-assets",
+    "users",
+  ],
+  gitlab: [
+    "repositories",
+    "commits",
+    "commit-files",
+    "commit-diffs",
+    "refs",
+    "gitlab-projects",
+    "issues",
+    "merge-requests",
+    "merge-request-commits",
+    "comments",
+    "system-notes",
     "users",
   ],
   jira: [
@@ -54,6 +69,7 @@ export type SectionPreviewIdBySource = {
 // Labels for each source, used in the UI.
 export const sourceLabels: Record<SourceId, string> = {
   github: "GitHub",
+  gitlab: "GitLab",
   jira: "Jira",
   stackoverflow: "Stack Overflow",
 };
@@ -93,6 +109,20 @@ export const sectionPreviewLabelsBySource: {
     "github-commits": "Commit authors and PR links",
     releases: "Releases",
     "release-assets": "Release assets",
+    users: "Users",
+  },
+  gitlab: {
+    repositories: "Repositories",
+    commits: "Commits",
+    "commit-files": "Commit files",
+    "commit-diffs": "Commit diffs",
+    refs: "Branches and tags",
+    "gitlab-projects": "Project details",
+    issues: "Issues",
+    "merge-requests": "Merge requests",
+    "merge-request-commits": "MR commits",
+    comments: "Comments",
+    "system-notes": "System notes",
     users: "Users",
   },
   jira: {
@@ -135,6 +165,14 @@ export const foldedSectionPreviewIdsBySource: {
     "github-commits",
     "release-assets",
   ],
+  gitlab: [
+    "repositories",
+    "commit-files",
+    "commit-diffs",
+    "refs",
+    "merge-request-commits",
+    "system-notes",
+  ],
   jira: ["issue-sprints", "issue-commits", "sites"],
 };
 
@@ -171,6 +209,20 @@ export const sectionPreviewGroupsBySource: {
     "release-assets": "GitHub",
     users: "GitHub",
   },
+  gitlab: {
+    repositories: "Git",
+    commits: "Git",
+    "commit-files": "Git",
+    "commit-diffs": "Git",
+    refs: "Git",
+    "gitlab-projects": "GitLab",
+    issues: "GitLab",
+    "merge-requests": "GitLab",
+    "merge-request-commits": "GitLab",
+    comments: "GitLab",
+    "system-notes": "GitLab",
+    users: "GitLab",
+  },
 };
 
 // What each source mines from, as named on that platform. The Platform group
@@ -183,7 +235,12 @@ export const sourceEntityLabels: Record<
   github: {
     title: "Repositories",
     description:
-      "Every registered repository and what was collected for it. Remove a repository with its data, or only part of it.",
+      "Every registered GitHub repository and what was collected for it. Remove a repository with its data, or only part of it.",
+  },
+  gitlab: {
+    title: "Repositories",
+    description:
+      "Every registered GitLab repository and what was collected for it. Remove a repository with its data, or only part of it.",
   },
   jira: {
     title: "Projects",
@@ -205,6 +262,7 @@ export const defaultSectionPreviewIdBySource: {
   [S in SourceId]: SectionPreviewIdBySource[S];
 } = {
   github: "issues",
+  gitlab: "issues",
   jira: "issues",
   stackoverflow: "questions",
 };

@@ -43,7 +43,7 @@ func (p *Platform) MatchRemote(host, path string) (git.RepoRef, bool) {
 	return git.RepoRef{Platform: ID, Owner: owner, Name: name}, true
 }
 
-func (p *Platform) CloneAuth(ctx context.Context, _ git.RepoRef) (*git.CloneAuth, error) {
+func (p *Platform) CloneAuth(ctx context.Context, _ git.Repository, _ git.RepoRef) (*git.CloneAuth, error) {
 	lease, err := p.deps.Credentials.Lease(ctx, ID, ScopeCore)
 	if err != nil {
 		return nil, err

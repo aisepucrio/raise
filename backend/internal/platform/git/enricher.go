@@ -21,8 +21,9 @@ type Enricher interface {
 	MatchRemote(host, path string) (RepoRef, bool)
 
 	// CloneAuth returns credentials for cloning (needed for private
-	// repositories). Returning nil means clone anonymously.
-	CloneAuth(ctx context.Context, ref RepoRef) (*CloneAuth, error)
+	// repositories), of the repository's own host. Returning nil means clone
+	// anonymously.
+	CloneAuth(ctx context.Context, repo Repository, ref RepoRef) (*CloneAuth, error)
 
 	// StartEnrichment enqueues the forge's root jobs for the requested
 	// resources. Unknown resources must wrap apperr.ErrInvalid.

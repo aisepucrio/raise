@@ -271,7 +271,7 @@ func (w *fetchConnectionWorker) Work(ctx context.Context, job *river.Job[FetchCo
 	case ConnTimelineItems:
 		b.addTimeline(a.NodeID, n.Number, n.TimelineItems)
 	case ConnPullRequestCommits:
-		b.addCommits(a.NodeID, n.Number, a.Offset, n.Commits)
+		b.addCommits(a.NodeID, n.Number, a.ParentUpdatedAt, a.Offset, n.Commits)
 	case ConnPullRequestReviews:
 		b.addReviews(a.NodeID, n.Number, n.Reviews)
 	case ConnReviewThreads:

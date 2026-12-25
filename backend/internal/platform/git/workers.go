@@ -59,7 +59,7 @@ func (p *Platform) cloneAuth(ctx context.Context, repo Repository) *CloneAuth {
 		if !ok {
 			continue
 		}
-		auth, err := e.CloneAuth(ctx, ref)
+		auth, err := e.CloneAuth(ctx, repo, ref)
 		if err != nil {
 			p.deps.Logger.Info("cloning without credentials", "repository", repo.URL, "forge", ref.Platform, "reason", err)
 			continue

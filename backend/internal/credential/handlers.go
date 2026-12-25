@@ -15,6 +15,7 @@ type PlatformInfo struct {
 	ID              platform.ID               `json:"id"`
 	CredentialKinds []platform.CredentialKind `json:"credential_kinds"`
 	CanCollect      bool                      `json:"can_collect" doc:"Accepts collections via POST /api/collections"`
+	Hosts           []string                  `json:"hosts" doc:"For forges, the hosts whose repositories they enrich, the default first; empty for other platforms"`
 	HasDashboard    bool                      `json:"has_dashboard" doc:"Serves GET /api/{id}/dashboard, /api/{id}/dashboard/graph and /api/{id}/dashboard/date-range"`
 	Datasets        []string                  `json:"datasets" doc:"Datasets served at GET /api/{id}/preview/{dataset} and /api/{id}/export/{dataset}"`
 }
@@ -28,9 +29,12 @@ func (s *Service) RegisterRoutes(api huma.API) {
 	}, func(ctx context.Context, _ *struct{}) (*struct{ Body []PlatformInfo }, error) {
 		var out []PlatformInfo
 		for _, p := range s.registry.All() {
-			info := PlatformInfo{ID: p.ID(), CredentialKinds: []platform.CredentialKind{}, Datasets: []string{}}
+			info := PlatformInfo{ID: p.ID(), CredentialKinds: []platform.CredentialKind{}, Hosts: []string{}, Datasets: []string{}}
 			if c, ok := p.(platform.Credentialed); ok {
 				info.CredentialKinds = c.CredentialKinds()
+			}
+			if h, ok := p.(platform.Hosted); ok {
+				info.Hosts = h.Hosts()
 			}
 			_, info.CanCollect = p.(platform.Source)
 			_, info.HasDashboard = p.(platform.Dashboarder)

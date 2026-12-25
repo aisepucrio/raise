@@ -135,8 +135,12 @@ func (b *InsertIssueEventBatchResults) Close() error {
 }
 
 const trimPullRequestCommits = `-- name: TrimPullRequestCommits :batchexec
-DELETE FROM github_pull_request_commits
-WHERE repository_id = $1 AND pull_request_number = $2 AND position >= $3::integer
+DELETE FROM github_pull_request_commits c
+USING github_pull_requests pr
+WHERE c.repository_id = $1 AND c.pull_request_number = $2
+  AND c.position >= $3::integer
+  AND pr.repository_id = c.repository_id AND pr.number = c.pull_request_number
+  AND pr.github_updated_at <= $4
 `
 
 type TrimPullRequestCommitsBatchResults struct {
@@ -146,12 +150,14 @@ type TrimPullRequestCommitsBatchResults struct {
 }
 
 type TrimPullRequestCommitsParams struct {
-	RepositoryID      int64 `json:"repository_id"`
-	PullRequestNumber int32 `json:"pull_request_number"`
-	CommitCount       int32 `json:"commit_count"`
+	RepositoryID         int64     `json:"repository_id"`
+	PullRequestNumber    int32     `json:"pull_request_number"`
+	CommitCount          int32     `json:"commit_count"`
+	PullRequestUpdatedAt time.Time `json:"pull_request_updated_at"`
 }
 
-// Drops positions beyond the pull request's current commit count (after a force push).
+// Drops positions beyond the pull request's current commit count (after a force
+// push), with the same guard as UpsertPullRequestCommit.
 func (q *Queries) TrimPullRequestCommits(ctx context.Context, arg []TrimPullRequestCommitsParams) *TrimPullRequestCommitsBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -159,6 +165,7 @@ func (q *Queries) TrimPullRequestCommits(ctx context.Context, arg []TrimPullRequ
 			a.RepositoryID,
 			a.PullRequestNumber,
 			a.CommitCount,
+			a.PullRequestUpdatedAt,
 		}
 		batch.Queue(trimPullRequestCommits, vals...)
 	}
@@ -587,7 +594,10 @@ func (b *UpsertPullRequestBatchResults) Close() error {
 
 const upsertPullRequestCommit = `-- name: UpsertPullRequestCommit :batchexec
 INSERT INTO github_pull_request_commits (repository_id, pull_request_number, position, sha)
-VALUES ($1, $2, $3, $4)
+SELECT pr.repository_id, pr.number, $1::integer, $2::text
+FROM github_pull_requests pr
+WHERE pr.repository_id = $3 AND pr.number = $4
+  AND pr.github_updated_at <= $5
 ON CONFLICT (repository_id, pull_request_number, position) DO UPDATE SET sha = EXCLUDED.sha
 WHERE github_pull_request_commits.sha <> EXCLUDED.sha
 `
@@ -599,21 +609,24 @@ type UpsertPullRequestCommitBatchResults struct {
 }
 
 type UpsertPullRequestCommitParams struct {
-	RepositoryID      int64  `json:"repository_id"`
-	PullRequestNumber int32  `json:"pull_request_number"`
-	Position          int32  `json:"position"`
-	Sha               string `json:"sha"`
+	Position             int32     `json:"position"`
+	Sha                  string    `json:"sha"`
+	RepositoryID         int64     `json:"repository_id"`
+	PullRequestNumber    int32     `json:"pull_request_number"`
+	PullRequestUpdatedAt time.Time `json:"pull_request_updated_at"`
 }
 
-// A force push can change the commit at a position.
+// A force push can change the commit at a position. Skipped when a newer
+// snapshot of the pull request than the one listing these commits is stored.
 func (q *Queries) UpsertPullRequestCommit(ctx context.Context, arg []UpsertPullRequestCommitParams) *UpsertPullRequestCommitBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
 		vals := []interface{}{
-			a.RepositoryID,
-			a.PullRequestNumber,
 			a.Position,
 			a.Sha,
+			a.RepositoryID,
+			a.PullRequestNumber,
+			a.PullRequestUpdatedAt,
 		}
 		batch.Queue(upsertPullRequestCommit, vals...)
 	}

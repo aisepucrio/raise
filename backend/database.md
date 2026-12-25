@@ -1,8 +1,7 @@
 # Raise database schema
 
 This document describes every table in Raise's PostgreSQL database: the ones
-that exist today and the ones **planned** for platforms that aren't implemented
-yet. It is the reference for anyone querying the data (researchers using SQL or
+that exist today and any that are **planned**. It is the reference for anyone querying the data (researchers using SQL or
 exports) and for anyone adding tables.
 
 - The source of truth for implemented tables is
@@ -133,7 +132,12 @@ erDiagram
     repositories ||--o{ github_releases : "enriched by"
     github_releases ||--o{ github_release_assets : has
     github_users ||--o{ github_issues : "referenced by *_login"
+    repositories ||--o| gitlab_projects : "enriched by"
     repositories ||--o{ gitlab_issues : "enriched by"
+    repositories ||--o{ gitlab_merge_requests : "enriched by"
+    gitlab_issues ||--o{ gitlab_notes : has
+    gitlab_merge_requests ||--o{ gitlab_notes : has
+    gitlab_merge_requests ||--o{ gitlab_merge_request_commits : contains
     jira_sites ||--o{ jira_projects : hosts
     jira_projects ||--o{ jira_issues : "project_jira_id"
     jira_issues ||--o{ jira_issue_comments : has
@@ -551,7 +555,9 @@ same `number`; title, body, labels and assignees stay there.
 Migration: `00005_github.sql`. Commits in each PR, in order. `sha` is not a
 foreign key, because PR commits from forks may not exist in the mirror. After a
 force push, positions are overwritten and positions beyond the new commit count
-are deleted. GitHub lists at most 250 commits per pull request.
+are deleted. Commits listed by an older snapshot than the stored pull request
+(`github_updated_at`) are not written. GitHub lists at most 250 commits per
+pull request.
 
 | Column | Type | Null | Description |
 |---|---|:-:|---|
@@ -778,89 +784,154 @@ bots), preventing repeated lookups across batches and runs.
 
 ## GitLab
 
-GitLab tables mirror the GitHub design. People are referenced by `*_username`.
-GitLab's project-scoped `iid` is stored as `number`.
+Migration: `00008_gitlab.sql`. Fetched from the GraphQL API of gitlab.com or a
+self-managed instance (architecture.md §5.5). What differs from GitHub:
 
-### `gitlab_projects` 📝
+- **IDs are per instance.** `gitlab_id` is only unique within one GitLab
+  instance, so tables are keyed by `repository_id` (a repository is on one
+  instance) or by `host`.
+- **`number`** is GitLab's project-scoped `iid`. Issues and merge requests have
+  **separate** number spaces, unlike GitHub's.
+- **Comments and events share one table**, `gitlab_notes`, like GitLab's own
+  "notes". System notes are its activity log.
+- **Usernames** (`*_username`) are case-insensitive. Deleted accounts are
+  replaced by GitLab's "ghost" user or `NULL`.
 
-| Column | Type | Description |
-|---|---|---|
-| `repository_id` | `bigint` | Primary key, → `repositories.id` |
-| `gitlab_id` | `bigint` | |
-| `path_with_namespace` | `text` | |
-| `description`, `default_branch`, `visibility` | `text` | |
-| `topic_names` | `text[]` | |
-| `is_archived`, `is_fork` | `boolean` | |
-| `star_count`, `fork_count`, `open_issue_count` | `integer` | |
-| `gitlab_created_at`, `gitlab_last_activity_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+Not stored, because GraphQL doesn't expose them:
 
-### `gitlab_issues` 📝
+- **Who closed an issue.** It is the author of its last system note with
+  `system_action = 'closed'`.
+- **An MR's squash commit.** `merge_commit_sha` is `NULL` for merges without a
+  merge commit (fast-forward), also when squashed; `raw_payload` says whether
+  the MR was squashed.
 
-| Column | Type | Description |
-|---|---|---|
-| `repository_id`, `number` | | Primary key |
-| `gitlab_id` | `bigint` | |
-| `title`, `description`, `state` | `text` | State: `opened` or `closed` |
-| `author_username`, `closed_by_username` | `text` | |
-| `label_names`, `assignee_usernames` | `text[]` | |
-| `milestone_title` | `text` | |
-| `comment_count`, `upvote_count`, `downvote_count` | `integer` | |
-| `is_confidential` | `boolean` | |
-| `gitlab_created_at`, `gitlab_updated_at`, `gitlab_closed_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+### `gitlab_projects` ✅
 
-### `gitlab_merge_requests` 📝
+One row per repository. Re-mining overwrites it with the current snapshot.
 
-| Column | Type | Description |
-|---|---|---|
-| `repository_id`, `number` | | Primary key |
-| `gitlab_id` | `bigint` | |
-| `title`, `description`, `state` | `text` | State: `opened`, `closed`, `merged`, `locked` |
-| `is_draft` | `boolean` | |
-| `author_username`, `merged_by_username` | `text` | |
-| `label_names`, `assignee_usernames`, `reviewer_usernames` | `text[]` | |
-| `source_branch`, `target_branch` | `text` | |
-| `head_sha`, `merge_commit_sha`, `squash_commit_sha` | `text` | |
-| `comment_count` | `integer` | |
-| `gitlab_created_at`, `gitlab_updated_at`, `gitlab_merged_at`, `gitlab_closed_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `repository_id` | `bigint` | | Primary key, → `repositories.id` |
+| `gitlab_id` | `bigint` | | |
+| `path_with_namespace` | `text` | | `group/subgroup/project` as GitLab reports it |
+| `description` | `text` | ✓ | |
+| `default_branch` | `text` | ✓ | `NULL` for empty repositories |
+| `visibility` | `text` | | `public`, `internal` or `private` |
+| `language_percentages` | `jsonb` | | `{"Go": 99.77, ...}`; GitLab doesn't report bytes |
+| `topic_names` | `text[]` | | |
+| `is_archived`, `is_fork` | `boolean` | | |
+| `parent_path_with_namespace` | `text` | ✓ | Upstream project for forks, if readable |
+| `star_count`, `fork_count` | `integer` | | |
+| `open_issue_count`, `open_merge_request_count` | `integer` | ✓ | `NULL` when the feature is disabled |
+| `gitlab_created_at`, `gitlab_updated_at` | `timestamptz` | | |
+| `gitlab_last_activity_at` | `timestamptz` | ✓ | |
+| `raw_payload` | `jsonb` | | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
 
-### `gitlab_merge_request_commits` 📝
+### `gitlab_issues` ✅
 
-| Column | Type | Description |
-|---|---|---|
-| `repository_id`, `merge_request_number`, `position` | | Primary key |
-| `sha` | `text` | |
-| `first_mined_at` | `timestamptz` | |
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `repository_id`, `number` | `bigint`, `integer` | | Primary key; `repository_id` → `repositories.id` |
+| `gitlab_id` | `bigint` | | |
+| `title` | `text` | | |
+| `description` | `text` | ✓ | Markdown; `NULL` when empty |
+| `state` | `text` | | `opened` or `closed` |
+| `issue_type` | `text` | | `issue`, `incident`, `task`, … |
+| `author_username` | `text` | ✓ | |
+| `label_names` | `text[]` | | First 100 labels |
+| `assignee_usernames` | `text[]` | | |
+| `milestone_title` | `text` | ✓ | |
+| `comment_count` | `integer` | | Without system notes |
+| `upvote_count`, `downvote_count` | `integer` | | |
+| `is_confidential` | `boolean` | | |
+| `gitlab_created_at`, `gitlab_updated_at` | `timestamptz` | | |
+| `gitlab_closed_at` | `timestamptz` | ✓ | |
+| `raw_payload` | `jsonb` | | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
 
-### `gitlab_notes` 📝
+### `gitlab_merge_requests` ✅
 
-Comments ("notes") on issues and merge requests, including system notes.
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `repository_id`, `number` | `bigint`, `integer` | | Primary key; `repository_id` → `repositories.id` |
+| `gitlab_id` | `bigint` | | |
+| `title` | `text` | | |
+| `description` | `text` | ✓ | Markdown; `NULL` when empty |
+| `state` | `text` | | `opened`, `closed`, `merged` or `locked` |
+| `is_draft` | `boolean` | | |
+| `author_username` | `text` | ✓ | |
+| `merged_by_username` | `text` | ✓ | Set once merged |
+| `label_names` | `text[]` | | First 100 labels |
+| `assignee_usernames`, `reviewer_usernames`, `approver_usernames` | `text[]` | | First 20 of each |
+| `milestone_title` | `text` | ✓ | |
+| `source_branch`, `target_branch` | `text` | | |
+| `source_path_with_namespace` | `text` | ✓ | Project of the source branch; `NULL` when it was deleted or isn't readable |
+| `head_sha` | `text` | ✓ | |
+| `merge_commit_sha` | `text` | ✓ | |
+| `commit_count`, `lines_added`, `lines_deleted` | `integer` | ✓ | |
+| `files_changed` | `integer` | ✓ | Also `NULL` when GitLab reports no files for changed lines |
+| `comment_count` | `integer` | | Without system notes |
+| `upvote_count`, `downvote_count` | `integer` | | |
+| `gitlab_created_at`, `gitlab_updated_at` | `timestamptz` | | |
+| `gitlab_merged_at`, `gitlab_closed_at` | `timestamptz` | ✓ | |
+| `raw_payload` | `jsonb` | | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
 
-| Column | Type | Description |
-|---|---|---|
-| `gitlab_id` | `bigint` | Primary key |
-| `repository_id` | `bigint` | |
-| `noteable_type` | `text` | `issue` or `merge_request` |
-| `noteable_number` | `integer` | |
-| `author_username` | `text` | |
-| `body` | `text` | |
-| `is_system` | `boolean` | Generated by GitLab (state changes, label changes) |
-| `diff_path`, `diff_line` | `text`, `integer` | For diff notes on merge requests |
-| `gitlab_created_at`, `gitlab_updated_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+### `gitlab_merge_request_commits` ✅
 
-### `gitlab_users` 📝
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `repository_id`, `merge_request_number`, `position` | `bigint`, `integer`, `integer` | | Primary key. Position 0 is the **newest** commit, GitLab's order |
+| `sha` | `text` | | Joins `commits.sha`; not a foreign key, since squashed or forked commits may not be in the mirror |
+| `first_mined_at` | `timestamptz` | | |
 
-| Column | Type | Description |
-|---|---|---|
-| `gitlab_id` | `bigint` | Primary key, together with the host (users are per instance) |
-| `host` | `text` | e.g. `gitlab.com` |
-| `username`, `name`, `state` | `text` | |
-| `is_bot` | `boolean` | |
-| `gitlab_created_at` | `timestamptz` | |
-| `raw_payload`, `first_mined_at`, `last_mined_at` | | |
+Commits listed by an older snapshot than the stored merge request
+(`gitlab_updated_at`) are not written.
+
+### `gitlab_notes` ✅
+
+Comments, diff comments and system notes of issues and merge requests.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `repository_id`, `gitlab_id` | `bigint` | | Primary key; `repository_id` → `repositories.id` |
+| `noteable_type` | `text` | | `issue` or `merge_request` |
+| `noteable_number` | `integer` | | |
+| `discussion_gitlab_id` | `text` | ✓ | Notes of one thread share it |
+| `author_username` | `text` | ✓ | |
+| `body` | `text` | | |
+| `is_system` | `boolean` | | Generated by GitLab |
+| `system_action` | `text` | ✓ | System notes: `closed`, `label`, `approved`, `assignee`, … |
+| `is_internal` | `boolean` | | Visible to project members only |
+| `is_resolved` | `boolean` | ✓ | `NULL` when the note isn't resolvable |
+| `diff_path` | `text` | ✓ | Diff comments only |
+| `diff_line`, `diff_old_line` | `integer` | ✓ | Line in the new and the old version |
+| `gitlab_created_at`, `gitlab_updated_at` | `timestamptz` | | |
+| `raw_payload` | `jsonb` | | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
+
+### `gitlab_users` ✅
+
+Profiles of the accounts that `*_username` columns refer to. Join on the
+repository's `host` and `lower(username)`, which is unique per host.
+
+| Column | Type | Null | Description |
+|---|---|:-:|---|
+| `host`, `gitlab_id` | `text`, `bigint` | | Primary key |
+| `username`, `name` | `text` | | |
+| `state` | `text` | | `active`, `blocked`, … |
+| `is_bot` | `boolean` | | |
+| `public_email`, `location`, `organization`, `job_title` | `text` | ✓ | |
+| `gitlab_created_at` | `timestamptz` | ✓ | |
+| `raw_payload` | `jsonb` | | |
+| `first_mined_at`, `last_mined_at` | `timestamptz` | | |
+
+### `gitlab_pending_users` ✅, `gitlab_missing_users` ✅
+
+Work tables of the profile jobs, like GitHub's: usernames awaiting lookup, by
+`(collection_id, host, username_lower)` with `enqueued_at`, and usernames
+without a readable account, by `(host, username_lower)` with `checked_at`.
 
 ---
 

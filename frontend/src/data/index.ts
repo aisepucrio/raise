@@ -38,8 +38,11 @@ export type {
   Collection,
   CollectionJobError,
   CollectionStatus,
+  EnrichRequest,
+  ForgeResource,
   GitCollectionParameters,
   GithubResource,
+  GitlabResource,
   Repository,
   StartCollectionBody,
 } from "./modules/collections/collectionTypes";

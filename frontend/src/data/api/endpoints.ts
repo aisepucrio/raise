@@ -1,5 +1,5 @@
 // Platforms of the API (`GET /api/platforms`). A frontend source can read
-// several: the GitHub screens combine `git` (commits) and `github`.
+// several: the GitHub and GitLab screens combine `git` (commits) and their own.
 export type PlatformId = "git" | "github" | "gitlab" | "jira" | "stackoverflow";
 
 export const endpoints = {

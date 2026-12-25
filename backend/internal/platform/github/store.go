@@ -410,11 +410,12 @@ func (b *batch) addPullRequest(n node[gqlPullRequest]) {
 	b.pullRequests = append(b.pullRequests, p)
 	b.commitTrims = append(b.commitTrims, sqlc.TrimPullRequestCommitsParams{
 		RepositoryID: b.repoID, PullRequestNumber: v.Number, CommitCount: v.Commits.TotalCount,
+		PullRequestUpdatedAt: v.UpdatedAt,
 	})
 
 	b.addComments(v.ID, v.Number, v.Comments)
 	b.addTimeline(v.ID, v.Number, v.TimelineItems)
-	b.addCommits(v.ID, v.Number, 0, v.Commits)
+	b.addCommits(v.ID, v.Number, v.UpdatedAt, 0, v.Commits)
 	b.addReviews(v.ID, v.Number, v.Reviews)
 	b.addReviewThreads(v.ID, v.Number, v.ReviewThreads)
 }
@@ -452,7 +453,7 @@ func (b *batch) addComments(parentID string, number int32, c conn[node[gqlCommen
 			GithubCreatedAt: v.CreatedAt, GithubUpdatedAt: v.UpdatedAt, RawPayload: n.Raw,
 		})
 	}
-	b.continueConnection(ConnIssueComments, parentID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnIssueComments, NodeID: parentID})
 }
 
 func (b *batch) addTimeline(parentID string, number int32, c conn[node[gqlTimelineItem]]) {
@@ -476,16 +477,21 @@ func (b *batch) addTimeline(parentID string, number int32, c conn[node[gqlTimeli
 		}
 		b.events = append(b.events, e)
 	}
-	b.continueConnection(ConnTimelineItems, parentID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnTimelineItems, NodeID: parentID})
 }
 
-func (b *batch) addCommits(prID string, number int32, offset int, c conn[gqlPullRequestCommit]) {
+// addCommits adds a page of a pull request's commits, as they were when the
+// pull request had the given updatedAt.
+func (b *batch) addCommits(prID string, number int32, updatedAt time.Time, offset int, c conn[gqlPullRequestCommit]) {
 	for i, n := range c.Nodes {
 		b.commits = append(b.commits, sqlc.UpsertPullRequestCommitParams{
 			RepositoryID: b.repoID, PullRequestNumber: number, Position: int32(offset + i), Sha: n.Commit.Oid,
+			PullRequestUpdatedAt: updatedAt,
 		})
 	}
-	b.continueConnection(ConnPullRequestCommits, prID, c.PageInfo, offset+len(c.Nodes))
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{
+		Connection: ConnPullRequestCommits, NodeID: prID, Offset: offset + len(c.Nodes), ParentUpdatedAt: updatedAt,
+	})
 }
 
 func (b *batch) addReviews(prID string, number int32, c conn[node[gqlReview]]) {
@@ -506,14 +512,14 @@ func (b *batch) addReviews(prID string, number int32, c conn[node[gqlReview]]) {
 		}
 		b.reviews = append(b.reviews, r)
 	}
-	b.continueConnection(ConnPullRequestReviews, prID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnPullRequestReviews, NodeID: prID})
 }
 
 func (b *batch) addReviewThreads(prID string, number int32, c conn[gqlReviewThread]) {
 	for _, t := range c.Nodes {
 		b.addThreadComments(t.ID, number, t.ReviewComments)
 	}
-	b.continueConnection(ConnReviewThreads, prID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnReviewThreads, NodeID: prID})
 }
 
 func (b *batch) addThreadComments(threadID string, number int32, c conn[node[gqlReviewComment]]) {
@@ -536,7 +542,7 @@ func (b *batch) addThreadComments(threadID string, number int32, c conn[node[gql
 		}
 		b.reviewComments = append(b.reviewComments, rc)
 	}
-	b.continueConnection(ConnThreadComments, threadID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnThreadComments, NodeID: threadID})
 }
 
 func (b *batch) addRelease(n node[gqlRelease]) {
@@ -597,19 +603,17 @@ func (b *batch) addReleaseAssets(releaseID string, releaseGithubID int64, c conn
 			GithubCreatedAt: v.CreatedAt, GithubUpdatedAt: v.UpdatedAt, RawPayload: n.Raw,
 		})
 	}
-	b.continueConnection(ConnReleaseAssets, releaseID, c.PageInfo, 0)
+	b.continueConnection(c.PageInfo, FetchConnectionArgs{Connection: ConnReleaseAssets, NodeID: releaseID})
 }
 
 // continueConnection enqueues the next page of a nested connection that
-// didn't fit in this response.
-func (b *batch) continueConnection(connection, nodeID string, pi gqlPageInfo, offset int) {
+// didn't fit in this response. It sets the repository, cursor and users of args.
+func (b *batch) continueConnection(pi gqlPageInfo, args FetchConnectionArgs) {
 	if !pi.HasNextPage || pi.EndCursor == "" {
 		return
 	}
-	b.jobs = append(b.jobs, jobkit.Job(FetchConnectionArgs{
-		RepositoryID: b.repoID, Connection: connection, NodeID: nodeID, Cursor: pi.EndCursor, Offset: offset,
-		Users: b.users,
-	}))
+	args.RepositoryID, args.Cursor, args.Users = b.repoID, pi.EndCursor, b.users
+	b.jobs = append(b.jobs, jobkit.Job(args))
 }
 
 // strip removes nested connections from a node's raw JSON.

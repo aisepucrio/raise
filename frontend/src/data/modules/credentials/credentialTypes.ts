@@ -19,6 +19,8 @@ export type PlatformInfo = {
   id: PlatformId;
   credential_kinds: CredentialKind[];
   can_collect: boolean;
+  // For forges, the hosts of their repositories, the default first.
+  hosts: string[];
   has_dashboard: boolean;
   datasets: string[];
 };

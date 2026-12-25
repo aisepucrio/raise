@@ -9,18 +9,17 @@ import {
 } from "@/data";
 
 // Who may collect, and whether the platform has a working credential, for
-// a collect form. `hasCredential` is undefined until known (and for viewers,
-// who can't list credentials).
+// a collect form. `credentials` (the working ones) and `hasCredential` are
+// undefined until known, and for viewers, who can't list credentials.
 export function useCollectAccess(platform: PlatformId) {
   const { data: currentUser } = useMeQuery();
   const canCollect = hasRole(currentUser?.role, "researcher");
   const credentialsQuery = useCredentialsQuery({ enabled: canCollect });
-  const hasCredential = credentialsQuery.isSuccess
-    ? credentialsQuery.data.some(
-        (c) => c.platform === platform && c.status === "active",
-      )
-    : undefined;
-  return { currentUser, canCollect, hasCredential };
+  const credentials = credentialsQuery.data?.filter(
+    (c) => c.platform === platform && c.status === "active",
+  );
+  const hasCredential = credentials && credentials.length > 0;
+  return { currentUser, canCollect, credentials, hasCredential };
 }
 
 // Shown to viewers, who can read data but not start collections.

@@ -18,7 +18,7 @@ export const queryKeys = {
   // Everything mined, under one prefix (`mined.all`) that is invalidated
   // when a collection settles or data is removed, so no list of platforms
   // has to be kept in step. Backend platform data is keyed by platform rather
-  // than frontend source: the GitHub screens read both `git` and `github`.
+  // than frontend source: the GitHub and GitLab screens both read `git`.
   mined: { all: ["mined"] as const },
   dashboard: {
     all: ["mined", "dashboard"] as const,

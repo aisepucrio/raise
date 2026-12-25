@@ -29,8 +29,8 @@ function GitCollectionTargets({ collection }: { collection: Collection }) {
   return <>{[...names].join(", ")}</>;
 }
 
-// GitHub data is an enrichment of git repositories, so the GitHub source
-// starts `git` collections: "commits with diffs; github: metadata, issues".
+// Forge data is an enrichment of git repositories, so GitHub and GitLab
+// start `git` collections: "commits with diffs; github: metadata, issues".
 export const gitCollectionDescriber: CollectionDescriber = {
   Targets: GitCollectionTargets,
   describeScope: (collection) => {

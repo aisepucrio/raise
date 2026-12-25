@@ -12,6 +12,7 @@
 //   - Source: the platform can start a collection on its own (git, jira,
 //     stackoverflow). Forges (github, gitlab) instead enrich git
 //     repositories; see the Enricher interface in platform/git.
+//   - Hosted: the platform hosts repositories (forges).
 //   - Dashboarder: the platform has an overview dashboard, served in the
 //     shared format of dashboard.go.
 //   - DatasetProvider: the platform's tables can be previewed and exported,
@@ -59,6 +60,13 @@ type Source interface {
 	// StartCollection validates params and enqueues the root jobs of a
 	// collection inside tx. Invalid params must wrap apperr.ErrInvalid.
 	StartCollection(ctx context.Context, tx pgx.Tx, enq jobkit.Enqueuer, params json.RawMessage) error
+}
+
+// Hosted is a platform that hosts repositories. Clients use Hosts to tell from
+// a repository's URL which platform it belongs to.
+type Hosted interface {
+	Platform
+	Hosts() []string
 }
 
 // Scheduler is a platform with periodic housekeeping jobs, which the worker

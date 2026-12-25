@@ -33,7 +33,7 @@ func buildRegistry(cfg Config, pool *pgxpool.Pool, keys *credential.Keyring, log
 		Hosts:       cfg.GitHubHosts,
 		Concurrency: cfg.GitHubConcurrency,
 	})
-	gl := gitlab.New(deps, gitlab.Config{Hosts: cfg.GitLabHosts})
+	gl := gitlab.New(deps, gitlab.Config{Hosts: cfg.GitLabHosts, Concurrency: cfg.GitLabConcurrency})
 
 	g := git.New(deps, git.Config{
 		MirrorDir:   cfg.GitMirrorDir,

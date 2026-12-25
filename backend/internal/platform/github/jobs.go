@@ -157,14 +157,17 @@ const (
 // FetchConnectionArgs fetches the page after Cursor of one nested connection
 // of one node, when it didn't fit in the parent's batch. It chains itself
 // while there are more pages. Offset is the number of items before this page
-// (pull request commits store their position).
+// (pull request commits store their position). ParentUpdatedAt, only set for
+// pull request commits, is the updatedAt of the pull request whose first page
+// this continues; the page is dropped if a newer one was stored since.
 type FetchConnectionArgs struct {
-	RepositoryID int64  `json:"repository_id"`
-	Connection   string `json:"connection"`
-	NodeID       string `json:"node_id"`
-	Cursor       string `json:"cursor"`
-	Offset       int    `json:"offset,omitempty"`
-	Users        bool   `json:"users,omitempty"`
+	RepositoryID    int64     `json:"repository_id"`
+	Connection      string    `json:"connection"`
+	NodeID          string    `json:"node_id"`
+	Cursor          string    `json:"cursor"`
+	Offset          int       `json:"offset,omitempty"`
+	ParentUpdatedAt time.Time `json:"parent_updated_at,omitzero"`
+	Users           bool      `json:"users,omitempty"`
 }
 
 func (FetchConnectionArgs) Kind() string                 { return "github.fetch_connection" }

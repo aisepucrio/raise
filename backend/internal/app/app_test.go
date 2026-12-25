@@ -23,10 +23,10 @@ func TestConfigValidateAdmin(t *testing.T) {
 }
 
 func TestConfigDBMaxConns(t *testing.T) {
-	cfg := Config{GitConcurrency: 4, GitHubConcurrency: 20, JiraConcurrency: 10, StackOverflowConcurrency: 5}
-	// All queues: 5 (default) + 4 + 20 + 10 + 5 = 44 workers -> 44 + 16 = 60.
-	if got := cfg.WorkerDBMaxConns(nil); got != 60 {
-		t.Errorf("WorkerDBMaxConns(all) = %d, want 60", got)
+	cfg := Config{GitConcurrency: 4, GitHubConcurrency: 20, GitLabConcurrency: 10, JiraConcurrency: 10, StackOverflowConcurrency: 5}
+	// All queues: 5 (default) + 4 + 20 + 10 + 10 + 5 = 54 workers -> 54 + 16 = 70.
+	if got := cfg.WorkerDBMaxConns(nil); got != 70 {
+		t.Errorf("WorkerDBMaxConns(all) = %d, want 70", got)
 	}
 	// Single small queue floors at 32.
 	if got := cfg.WorkerDBMaxConns([]string{"stackoverflow"}); got != 32 {

@@ -65,7 +65,7 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND ($3::bigint IS NULL OR rc.repository_id = $3)
+      AND ($3::bigint[] IS NULL OR rc.repository_id = ANY($3::bigint[]))
 )
   AND ($4::timestamptz IS NULL OR c.authored_at < $4)
 GROUP BY 1
@@ -73,10 +73,10 @@ ORDER BY 1
 `
 
 type DashboardCommitActivityParams struct {
-	Since        *time.Time `json:"since"`
-	Interval     string     `json:"interval"`
-	RepositoryID *int64     `json:"repository_id"`
-	Until        *time.Time `json:"until"`
+	Since         *time.Time `json:"since"`
+	Interval      string     `json:"interval"`
+	RepositoryIds []int64    `json:"repository_ids"`
+	Until         *time.Time `json:"until"`
 }
 
 type DashboardCommitActivityRow struct {
@@ -95,7 +95,7 @@ func (q *Queries) DashboardCommitActivity(ctx context.Context, arg DashboardComm
 	rows, err := q.db.Query(ctx, dashboardCommitActivity,
 		arg.Since,
 		arg.Interval,
-		arg.RepositoryID,
+		arg.RepositoryIds,
 		arg.Until,
 	)
 	if err != nil {
@@ -133,16 +133,16 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND ($1::bigint IS NULL OR rc.repository_id = $1)
+      AND ($1::bigint[] IS NULL OR rc.repository_id = ANY($1::bigint[]))
 )
   AND ($2::timestamptz IS NULL OR c.authored_at >= $2)
   AND ($3::timestamptz IS NULL OR c.authored_at < $3)
 `
 
 type DashboardCommitsParams struct {
-	RepositoryID *int64     `json:"repository_id"`
-	Since        *time.Time `json:"since"`
-	Until        *time.Time `json:"until"`
+	RepositoryIds []int64    `json:"repository_ids"`
+	Since         *time.Time `json:"since"`
+	Until         *time.Time `json:"until"`
 }
 
 type DashboardCommitsRow struct {
@@ -155,7 +155,7 @@ type DashboardCommitsRow struct {
 }
 
 func (q *Queries) DashboardCommits(ctx context.Context, arg DashboardCommitsParams) (DashboardCommitsRow, error) {
-	row := q.db.QueryRow(ctx, dashboardCommits, arg.RepositoryID, arg.Since, arg.Until)
+	row := q.db.QueryRow(ctx, dashboardCommits, arg.RepositoryIds, arg.Since, arg.Until)
 	var i DashboardCommitsRow
 	err := row.Scan(
 		&i.CommitCount,
@@ -174,7 +174,7 @@ FROM commits c
 WHERE EXISTS (
     SELECT 1 FROM repository_commits rc
     WHERE rc.sha = c.sha
-      AND ($1::bigint IS NULL OR rc.repository_id = $1)
+      AND ($1::bigint[] IS NULL OR rc.repository_id = ANY($1::bigint[]))
 )
 `
 
@@ -183,8 +183,8 @@ type DashboardDateRangeRow struct {
 	LastAt  interface{} `json:"last_at"`
 }
 
-func (q *Queries) DashboardDateRange(ctx context.Context, repositoryID *int64) (DashboardDateRangeRow, error) {
-	row := q.db.QueryRow(ctx, dashboardDateRange, repositoryID)
+func (q *Queries) DashboardDateRange(ctx context.Context, repositoryIds []int64) (DashboardDateRangeRow, error) {
+	row := q.db.QueryRow(ctx, dashboardDateRange, repositoryIds)
 	var i DashboardDateRangeRow
 	err := row.Scan(&i.FirstAt, &i.LastAt)
 	return i, err
@@ -194,7 +194,7 @@ const dashboardRefs = `-- name: DashboardRefs :one
 SELECT count(*) FILTER (WHERE name LIKE 'refs/heads/%') AS branch_count,
        count(*) FILTER (WHERE name LIKE 'refs/tags/%') AS tag_count
 FROM repository_refs
-WHERE $1::bigint IS NULL OR repository_id = $1
+WHERE $1::bigint[] IS NULL OR repository_id = ANY($1::bigint[])
 `
 
 type DashboardRefsRow struct {
@@ -202,8 +202,8 @@ type DashboardRefsRow struct {
 	TagCount    int64 `json:"tag_count"`
 }
 
-func (q *Queries) DashboardRefs(ctx context.Context, repositoryID *int64) (DashboardRefsRow, error) {
-	row := q.db.QueryRow(ctx, dashboardRefs, repositoryID)
+func (q *Queries) DashboardRefs(ctx context.Context, repositoryIds []int64) (DashboardRefsRow, error) {
+	row := q.db.QueryRow(ctx, dashboardRefs, repositoryIds)
 	var i DashboardRefsRow
 	err := row.Scan(&i.BranchCount, &i.TagCount)
 	return i, err
@@ -212,7 +212,7 @@ func (q *Queries) DashboardRefs(ctx context.Context, repositoryID *int64) (Dashb
 const dashboardRepositories = `-- name: DashboardRepositories :one
 SELECT count(*) AS repository_count, max(mirror_last_synced_at) AS mirror_last_synced_at
 FROM repositories
-WHERE $1::bigint IS NULL OR id = $1
+WHERE $1::bigint[] IS NULL OR id = ANY($1::bigint[])
 `
 
 type DashboardRepositoriesRow struct {
@@ -220,8 +220,8 @@ type DashboardRepositoriesRow struct {
 	MirrorLastSyncedAt interface{} `json:"mirror_last_synced_at"`
 }
 
-func (q *Queries) DashboardRepositories(ctx context.Context, repositoryID *int64) (DashboardRepositoriesRow, error) {
-	row := q.db.QueryRow(ctx, dashboardRepositories, repositoryID)
+func (q *Queries) DashboardRepositories(ctx context.Context, repositoryIds []int64) (DashboardRepositoriesRow, error) {
+	row := q.db.QueryRow(ctx, dashboardRepositories, repositoryIds)
 	var i DashboardRepositoriesRow
 	err := row.Scan(&i.RepositoryCount, &i.MirrorLastSyncedAt)
 	return i, err
@@ -512,7 +512,7 @@ type ListDashboardEntitiesRow struct {
 	Path string `json:"path"`
 }
 
-// Dashboard queries. A NULL repository_id means every repository. Commits are
+// Dashboard queries. NULL repository_ids mean every repository. Commits are
 // counted once even when several repositories (forks) share them, and the
 // since/until window applies to authored_at.
 func (q *Queries) ListDashboardEntities(ctx context.Context, repositoryID *int64) ([]ListDashboardEntitiesRow, error) {
